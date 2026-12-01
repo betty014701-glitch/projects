@@ -716,32 +716,45 @@ def page_goals():
     if not goals:
         st.info("아직 목표가 없어요. data/goals.json에 목표를 적어 주세요.", icon="🎯")
         return
-    status = D.goal_status(goals, D.load_log(), D.load_inbody())
+    status = D.goal_status(goals, D.load_log(), D.load_inbody(), D.load_run())
     ms = pd.DataFrame(goals.get("milestones", []))
+    kinds = dict(zip(status["목표"], status["종류"]))
+
+    def val(r, v):  # 러닝 페이스는 5'02"/km, 나머지는 숫자+단위
+        return f"{D.fmt_pace(v)}{r['단위']}" if r["종류"] == "run" else f"{v:g}{r['단위']}"
+
+    def step(r):  # 남은 기간 한 달에 필요한 변화량
+        return (f"{r['월 필요량']:.1f}초씩 단축" if r["종류"] == "run"
+                else f"{r['월 필요량']:.1f}{r['단위']}씩 증가")
 
     S.section("🎯 목표 달성 현황", f"{goals.get('set_on', '')} 기준 출발 · {year}년 말까지 약 {int(status['남은 개월'].iloc[0])}개월")
-    cols = st.columns(len(status))
-    for col, (_, r) in zip(cols, status.iterrows()):
-        with col:
-            with st.container(border=True):
-                st.metric(r["목표"], f"{r['현재']:g}{r['단위']}", f"목표 {r['목표값']:g}{r['단위']}", delta_color="off")
-                st.progress(float(r["달성률"]), text=f"달성률 {r['달성률'] * 100:.0f}%")
-                st.caption(f"남은 양 **{r['남은 양']:g}{r['단위']}** · 한 달에 약 **{r['월 필요량']:.1f}{r['단위']}**")
+    for i in range(0, len(status), 3):
+        cols = st.columns(3)
+        for col, (_, r) in zip(cols, status.iloc[i:i + 3].iterrows()):
+            with col:
+                with st.container(border=True):
+                    st.metric(r["목표"], val(r, r["현재"]), f"목표 {val(r, r['목표값'])}", delta_color="off")
+                    st.progress(float(r["달성률"]), text=f"달성률 {r['달성률'] * 100:.0f}%")
+                    left = f"{r['남은 양']:.0f}초" if r["종류"] == "run" else f"{r['남은 양']:g}{r['단위']}"
+                    st.caption(f"남은 양 **{left}** · 한 달에 약 **{step(r)}**")
 
     items = []
     for _, r in status.iterrows():
         pct = (r["목표값"] - r["시작"]) / r["시작"] * 100 if r["시작"] else 0
-        items.append(("📌", f"<b>{r['목표']}</b> {r['시작']:g} → {r['목표값']:g}{r['단위']} "
-                            f"(<b>{pct:+.0f}%</b>) — 한 달에 약 <b>{r['월 필요량']:.1f}{r['단위']}</b>씩 올리면 돼요."))
+        items.append(("📌", f"<b>{r['목표']}</b> {val(r, r['시작'])} → {val(r, r['목표값'])} "
+                            f"(<b>{pct:+.0f}%</b>) — 한 달에 약 <b>{step(r)}</b>하면 돼요."))
     rm = status[status["목표"].str.contains("1RM")]
     if not rm.empty:
         items.append(("🏋️", "올해는 벤치 +55kg, 스쿼트 +80kg를 올렸지만 무게가 무거울수록 오르는 속도는 느려져요. "
                             "그래서 내년 목표는 분기마다 증가 폭을 조금씩 줄여서 잡았어요."))
+    if (status["종류"] == "run").any():
+        items.append(("🏃", "러닝은 같은 속도로만 달리면 페이스가 잘 줄지 않아요. "
+                            "주 3회를 <b>인터벌 · 템포런 · 편한 러닝</b>으로 나눠 달리는 계획을 아래에 넣었어요."))
     S.insight_list(items)
 
     if not ms.empty:
         st.write("")
-        S.section("🗓️ 분기별 중간 목표", "점선 = 분기별로 도달할 값 · 빨간 점 = 현재")
+        S.section("🗓️ 분기별 중간 목표", "점선 = 분기별로 도달할 값 · 빨간 점 = 현재 · 러닝은 위로 갈수록 빠름")
         cur = dict(zip(status["목표"], status["현재"]))
         units = dict(zip(status["목표"], status["단위"]))
         names = [c for c in ms.columns if c != "시점"]
@@ -750,8 +763,12 @@ def page_goals():
             for c, name in zip(cs, names[i:i + 2]):
                 with c:
                     st.markdown(f"**{name}**")
-                    show_chart(C.goal_path(ms, name, cur.get(name), units.get(name, "")))
-        st.dataframe(ms, hide_index=True, width="stretch")
+                    show_chart(C.goal_path(ms, name, cur.get(name), units.get(name, ""), pace=kinds.get(name) == "run"))
+        shown = ms.copy()
+        for name in names:
+            if kinds.get(name) == "run":
+                shown[name] = shown[name].map(lambda v: f"{D.fmt_pace(v)}/km")
+        st.dataframe(shown, hide_index=True, width="stretch")
 
     plan = D.load_plan()
     if plan:
