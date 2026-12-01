@@ -391,16 +391,21 @@ def run_insights(run: pd.DataFrame, settings: dict, short: bool = False) -> list
             msg += f" (목표 {goal_km:g}km까지 <b>{left:g}km</b>)" if left > 0 else f" — 목표 {goal_km:g}km 달성!"
         out.append(("🏃", msg))
     d = run.dropna(subset=["페이스초"]).sort_values("날짜")
-    for km, g in d.groupby("거리(km)"):
-        if len(g) >= 8:
-            first, last = g["페이스초"].head(4).mean(), g["페이스초"].tail(4).mean()
+    for grp, g in d.groupby("구간"):
+        if grp != "기타" and len(g) >= 6:
+            first, last = g["페이스초"].head(3).mean(), g["페이스초"].tail(3).mean()
             diff = first - last
             if abs(diff) >= 3:
                 word = "빨라졌어요" if diff > 0 else "느려졌어요"
-                out.append(("⏱️", f"{km:g}km 평균 페이스가 <b>{D.fmt_pace(first)} → {D.fmt_pace(last)}</b>로 "
-                                  f"<b>{abs(diff):.0f}초</b> {word}."))
+                out.append(("⏱️", f"{grp} 평균 페이스가 처음 3회 <b>{D.fmt_pace(first)}</b> → 최근 3회 "
+                                  f"<b>{D.fmt_pace(last)}</b>로 <b>{abs(diff):.0f}초</b> {word}."))
             if short:
                 break
+    if not short and len(d) >= 2:
+        fast, slow = d.loc[d["페이스초"].idxmin()], d.loc[d["페이스초"].idxmax()]
+        out.append(("⚡", f"가장 빠른 러닝은 <b>{fast['날짜']:%m/%d} {D.fmt_pace(fast['페이스초'])}</b>, "
+                          f"가장 느린 러닝은 <b>{slow['날짜']:%m/%d} {D.fmt_pace(slow['페이스초'])}</b>로 "
+                          f"<b>{slow['페이스초'] - fast['페이스초']:.0f}초</b> 차이예요."))
     if not short and len(d) >= 2:
         gaps = pd.Series(sorted(d["날짜"].unique())).diff().dropna().map(lambda x: x.days)
         out.append(("📅", f"러닝 간격은 평균 <b>{gaps.mean():.1f}일</b>이에요. 근력 운동과 번갈아 꾸준히 하고 있어요."))
@@ -429,12 +434,12 @@ def page_running():
     else:
         c1.metric("이번 주 러닝", "0회")
         c2.metric("이번 주 거리", "0 km")
-    for col, km in ((c3, 3.0), (c4, 5.0)):
-        b = bests[bests["거리(km)"] == km]
+    for col, grp in ((c3, "3km"), (c4, "5km")):
+        b = bests[bests["구간"] == grp]
         if b.empty:
-            col.metric(f"{km:g}km 최고 기록", "-")
+            col.metric(f"{grp} 최고 기록", "-")
         else:
-            col.metric(f"{km:g}km 최고 기록", b.iloc[0]["최고 기록"],
+            col.metric(f"{grp} 최고 기록", b.iloc[0]["최고 기록"],
                        f"페이스 {b.iloc[0]['페이스']} · {b.iloc[0]['달성일']:%m/%d}", delta_color="off")
     if goal_km and not weekly.empty:
         rate = min(1.0, float(weekly.iloc[-1]["거리"]) / goal_km)
@@ -460,9 +465,10 @@ def page_running():
             pace = total / km if km and total else float("nan")
             if total:
                 st.caption(f"이번 기록 → 페이스 **{D.fmt_pace(pace)}/km** · 평균 속도 **{km / (total / 3600):.1f} km/h**")
-            b = bests[bests["거리(km)"] == km]
-            if total and not b.empty and pace < D.parse_time(b.iloc[0]["최고 기록"]) / km:
-                st.success(f"지금 입력한 기록은 {km:g}km 최고 기록({b.iloc[0]['최고 기록']})보다 빨라요! 🔥")
+            b = bests[bests["구간"] == D.dist_group(km)]
+            best_pace = D.parse_time(b.iloc[0]["최고 기록"]) / float(b.iloc[0]["거리(km)"]) if not b.empty else None
+            if total and best_pace and pace < best_pace:
+                st.success(f"지금 입력한 페이스는 {D.dist_group(km)} 최고 페이스({b.iloc[0]['페이스']})보다 빨라요! 🔥")
             save = st.button("러닝 저장", type="primary", width="stretch", key="run_save")
         if save:
             if not total:
@@ -471,8 +477,8 @@ def page_running():
                 D.append_run({"날짜": day.isoformat(), "거리(km)": float(km),
                               "시간": D.fmt_duration(total), "메모": memo})
                 flash = {"msg": f"{km:g}km {D.fmt_duration(total)} (페이스 {D.fmt_pace(pace)}) 저장 완료!"}
-                if not b.empty and pace < D.parse_time(b.iloc[0]["최고 기록"]) / km:
-                    flash["pr"] = f"{km:g}km 최고 기록 갱신! {b.iloc[0]['최고 기록']} → {D.fmt_duration(total)}"
+                if best_pace and pace < best_pace:
+                    flash["pr"] = f"{D.dist_group(km)} 최고 페이스 갱신! {b.iloc[0]['페이스']} → {D.fmt_pace(pace)}"
                 st.session_state["run_flash"] = flash
                 st.rerun()
     with right:
@@ -485,7 +491,7 @@ def page_running():
             recent = run.sort_values("날짜", ascending=False).head(6)
             st.dataframe(recent[["날짜", "거리(km)", "시간", "페이스", "속도", "메모"]], hide_index=True, width="stretch",
                          column_config={"날짜": st.column_config.DateColumn(format="MM/DD"),
-                                        "거리(km)": st.column_config.NumberColumn("거리", format="%.1f km"),
+                                        "거리(km)": st.column_config.NumberColumn("거리", format="%.2f km"),
                                         "페이스": st.column_config.TextColumn("페이스(/km)"),
                                         "속도": st.column_config.NumberColumn("속도", format="%.1f km/h")})
 
@@ -497,8 +503,8 @@ def page_running():
         S.section("거리별 페이스 변화", "위로 갈수록 빠른 기록 · 점 = 각 러닝, 선 = 최근 5회 평균")
         show_chart(C.run_pace_line(run))
         st.dataframe(bests, hide_index=True, width="stretch",
-                     column_config={"거리(km)": st.column_config.NumberColumn("거리", format="%.1f km"),
-                                    "페이스": st.column_config.TextColumn("페이스(/km)"),
+                     column_config={"거리(km)": st.column_config.NumberColumn("최고 기록 거리", format="%.2f km"),
+                                    "페이스": st.column_config.TextColumn("최고 페이스(/km)"),
                                     "달성일": st.column_config.DateColumn(format="YYYY-MM-DD"),
                                     "횟수": st.column_config.NumberColumn("달린 횟수", format="%d회")})
     with tab2:
