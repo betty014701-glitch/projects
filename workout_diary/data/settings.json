@@ -1,5 +1,8 @@
 {
   "weekly_goal": 5,
-  "targets": {},
+  "targets": {
+    "벤치프레스": 120.0,
+    "스쿼트": 150.0
+  },
   "run_weekly_km": 10.0
 }
