@@ -260,6 +260,35 @@ def filter_period(df: pd.DataFrame, weeks: int | None) -> pd.DataFrame:
     return df[df["날짜"] >= since]
 
 
+def filter_days(df: pd.DataFrame, days: int, end: date | None = None) -> pd.DataFrame:
+    """end(기본 오늘)를 포함한 최근 N일 기록"""
+    if df.empty:
+        return df
+    end = end or date.today()
+    start = end - timedelta(days=days - 1)
+    return df[(df["날짜"] >= start) & (df["날짜"] <= end)]
+
+
+def daily_frame(df: pd.DataFrame, run: pd.DataFrame, days: int = 7) -> pd.DataFrame:
+    """최근 N일 일별 요약 (쉰 날 포함): 날짜, 요일, 부위, 운동 수, 세트, 볼륨, 러닝 거리"""
+    end = date.today()
+    rows = []
+    for i in range(days):
+        d = end - timedelta(days=days - 1 - i)
+        g = df[df["날짜"] == d] if not df.empty else df
+        r = run[run["날짜"] == d] if not run.empty else run
+        rows.append({
+            "날짜": d, "표시": f"{d:%m/%d}({WEEKDAYS[d.weekday()]})",
+            "부위": (" · ".join(dict.fromkeys(g["부위"])) if not g.empty
+                     else "러닝만" if not r.empty else "기록 전" if d == end else "휴식"),
+            "운동 수": int(g["운동명"].nunique()) if not g.empty else 0,
+            "세트": int(g["세트"].sum()) if not g.empty else 0,
+            "볼륨": float(g["볼륨"].sum()) if not g.empty else 0.0,
+            "러닝(km)": float(r["거리(km)"].sum()) if not r.empty else 0.0,
+        })
+    return pd.DataFrame(rows)
+
+
 def weekly_summary(df: pd.DataFrame) -> pd.DataFrame:
     """주(월요일 시작)별 운동일수·볼륨. 운동하지 않은 주도 0으로 채운다."""
     if df.empty:

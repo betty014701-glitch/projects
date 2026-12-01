@@ -180,6 +180,27 @@ def part_weekday_heatmap(df: pd.DataFrame):
     return _finish(alt.layer(rect, text), 280)
 
 
+def daily_part_bar(df: pd.DataFrame, frame: pd.DataFrame):
+    """최근 N일 일별 볼륨 (부위별 색), 쉰 날은 '휴식' 표시"""
+    order = list(frame["표시"])
+    label = dict(zip(frame["날짜"], frame["표시"]))
+    d = (df.groupby(["날짜", "부위"], as_index=False)["볼륨"].sum() if not df.empty
+         else pd.DataFrame(columns=["날짜", "부위", "볼륨"]))
+    d["day"] = d["날짜"].map(label)
+    d = d.rename(columns={"부위": "part", "볼륨": "volume"})[["day", "part", "volume"]]
+    bars = alt.Chart(d).mark_bar(cornerRadiusTopLeft=5, cornerRadiusTopRight=5, size=34).encode(
+        x=alt.X("day:O", sort=order, title=None, scale=alt.Scale(domain=order), axis=alt.Axis(labelAngle=0)),
+        y=alt.Y("volume:Q", title="볼륨 (kg)", axis=alt.Axis(format="~s")),
+        color=alt.Color("part:N", scale=PART_SCALE, title=None),
+        tooltip=[alt.Tooltip("day:N", title="날짜"), alt.Tooltip("part:N", title="부위"),
+                 alt.Tooltip("volume:Q", title="볼륨(kg)", format=",.0f")],
+    )
+    rest = frame[frame["볼륨"] == 0].rename(columns={"표시": "day", "부위": "t"})[["day", "t"]]
+    text = alt.Chart(rest).mark_text(dy=-10, color="#9CA3AF", fontWeight="bold").encode(
+        x=alt.X("day:O", sort=order, scale=alt.Scale(domain=order)), y=alt.value(250), text="t:N")
+    return _finish(alt.layer(bars, text), 290)
+
+
 # =====================================================================
 # 러닝 차트
 # =====================================================================
