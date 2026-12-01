@@ -4,6 +4,8 @@
 - exercises.csv   : 운동명, 부위, 구분, 장비   (운동명으로 기록과 연결)
 - running_log.csv : 날짜, 거리(km), 시간(분:초), 메모   (러닝 기록, 근력 기록과 별도 관리)
 - inbody.csv      : 측정일, 인바디점수, 체중, 골격근량, 체지방량, 체지방률, BMI, 기초대사량 등 (인바디 측정 결과)
+- goals.json      : 연간 목표(벤치·스쿼트 1RM, 골격근량, 인바디점수)와 분기별 중간 목표
+- plan_2027.md    : 목표를 위한 운동 계획 (화면에 그대로 보여 줌)
 - settings.json   : weekly_goal, targets, run_weekly_km
 """
 from __future__ import annotations
@@ -23,6 +25,8 @@ EX_FILE = DATA_DIR / "exercises.csv"
 SETTINGS_FILE = DATA_DIR / "settings.json"
 RUN_FILE = DATA_DIR / "running_log.csv"
 INBODY_FILE = DATA_DIR / "inbody.csv"
+GOALS_FILE = DATA_DIR / "goals.json"
+PLAN_FILE = DATA_DIR / "plan_2027.md"
 
 LOG_COLS = ["날짜", "운동명", "세트", "횟수", "무게(kg)", "메모"]
 EX_COLS = ["운동명", "부위", "구분", "장비"]
@@ -160,6 +164,40 @@ def inbody_periods(inbody: pd.DataFrame, log: pd.DataFrame, run: pd.DataFrame) -
             "비고": (f"운동 기록은 {log['날짜'].min():%m/%d}부터" if not log.empty and log["날짜"].min() > start
                    else ""),
         })
+    return pd.DataFrame(rows)
+
+
+def load_goals() -> dict:
+    if not GOALS_FILE.exists():
+        return {}
+    return json.loads(GOALS_FILE.read_text(encoding="utf-8"))
+
+
+def load_plan() -> str:
+    return PLAN_FILE.read_text(encoding="utf-8") if PLAN_FILE.exists() else ""
+
+
+def goal_status(goals: dict, log: pd.DataFrame, inbody: pd.DataFrame) -> pd.DataFrame:
+    """목표별 현재값·달성률·남은 양·남은 기간에 필요한 월 증가량"""
+    rows = []
+    year = int(goals.get("year", date.today().year + 1))
+    end = date(year, 12, 31)
+    months_left = max(1, round((end - date.today()).days / 30.4))
+    for g in goals.get("goals", []):
+        if g["kind"] == "exercise":
+            h = log[log["운동명"] == g["key"]] if not log.empty else log
+            current = float(h["추정1RM"].max()) if not h.empty else np.nan
+            when = h.loc[h["추정1RM"].idxmax(), "날짜"] if not h.empty else None
+        else:
+            current = float(inbody.iloc[-1][g["key"]]) if not inbody.empty else np.nan
+            when = inbody.iloc[-1]["측정일"] if not inbody.empty else None
+        base, target = float(g["baseline"]), float(g["target"])
+        span = target - base
+        progress = 0.0 if pd.isna(current) or span == 0 else min(1.0, max(0.0, (current - base) / span))
+        rows.append({"목표": g["name"], "단위": g["unit"], "시작": base, "현재": current, "목표값": target,
+                     "달성률": progress, "남은 양": max(0.0, target - current) if not pd.isna(current) else np.nan,
+                     "월 필요량": max(0.0, target - current) / months_left if not pd.isna(current) else np.nan,
+                     "기준일": when, "남은 개월": months_left})
     return pd.DataFrame(rows)
 
 
