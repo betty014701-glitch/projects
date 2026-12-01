@@ -9,7 +9,7 @@
     core/data.py    데이터 입출력 · 지표 계산 · 분석
     core/charts.py  Altair 차트
     core/style.py   디자인(CSS) · UI 컴포넌트
-    data/           운동 기록, 운동 마스터, 설정 파일
+    data/           운동 기록, 러닝 기록, 운동 마스터, 설정 파일
 """
 from datetime import date, timedelta
 
@@ -74,7 +74,7 @@ def page_dashboard():
         show_chart(C.calendar_heatmap(D.heatmap_frame(df, 16)))
     with right:
         S.section("💡 오늘의 인사이트", "데이터 기반 자동 분석")
-        S.insight_list(D.insights(df, weekly, goal))
+        S.insight_list(D.insights(df, weekly, goal) + run_insights(D.load_run(), settings, short=True))
 
     left, right = st.columns([1.2, 1], gap="large")
     with left:
@@ -374,7 +374,166 @@ def page_analysis():
 
 
 # =====================================================================
-# 5. 목표 · 설정
+# 5. 러닝
+# =====================================================================
+def run_insights(run: pd.DataFrame, settings: dict, short: bool = False) -> list[tuple[str, str]]:
+    """러닝 기록 자동 분석 코멘트"""
+    out: list[tuple[str, str]] = []
+    if run.empty:
+        return out
+    weekly = D.run_weekly(run)
+    goal_km = float(settings.get("run_weekly_km") or 0)
+    if not weekly.empty:
+        w = weekly.iloc[-1]
+        msg = f"이번 주 러닝 <b>{int(w['횟수'])}회 · {w['거리']:g}km</b>"
+        if goal_km:
+            left = goal_km - w["거리"]
+            msg += f" (목표 {goal_km:g}km까지 <b>{left:g}km</b>)" if left > 0 else f" — 목표 {goal_km:g}km 달성!"
+        out.append(("🏃", msg))
+    d = run.dropna(subset=["페이스초"]).sort_values("날짜")
+    for km, g in d.groupby("거리(km)"):
+        if len(g) >= 8:
+            first, last = g["페이스초"].head(4).mean(), g["페이스초"].tail(4).mean()
+            diff = first - last
+            if abs(diff) >= 3:
+                word = "빨라졌어요" if diff > 0 else "느려졌어요"
+                out.append(("⏱️", f"{km:g}km 평균 페이스가 <b>{D.fmt_pace(first)} → {D.fmt_pace(last)}</b>로 "
+                                  f"<b>{abs(diff):.0f}초</b> {word}."))
+            if short:
+                break
+    if not short and len(d) >= 2:
+        gaps = pd.Series(sorted(d["날짜"].unique())).diff().dropna().map(lambda x: x.days)
+        out.append(("📅", f"러닝 간격은 평균 <b>{gaps.mean():.1f}일</b>이에요. 근력 운동과 번갈아 꾸준히 하고 있어요."))
+    return out
+
+
+def page_running():
+    S.hero("러닝", "거리와 시간을 기록하면 페이스를 자동으로 계산하고, 주간 거리와 페이스 변화를 보여드려요.",
+           eyebrow="MY RUNNING LOG")
+    if flash := st.session_state.pop("run_flash", None):
+        st.success(flash["msg"], icon="✅")
+        if flash.get("pr"):
+            st.balloons()
+            st.success(flash["pr"], icon="🏆")
+
+    run, settings = D.load_run(), D.load_settings()
+    goal_km = float(settings.get("run_weekly_km") or 0)
+    weekly = D.run_weekly(run)
+    bests = D.run_bests(run)
+
+    c1, c2, c3, c4 = st.columns(4)
+    if not weekly.empty:
+        w = weekly.iloc[-1]
+        c1.metric("이번 주 러닝", f"{int(w['횟수'])}회", f"누적 {len(run)}회", delta_color="off")
+        c2.metric("이번 주 거리", f"{w['거리']:g} km", f"목표 {goal_km:g} km" if goal_km else None, delta_color="off")
+    else:
+        c1.metric("이번 주 러닝", "0회")
+        c2.metric("이번 주 거리", "0 km")
+    for col, km in ((c3, 3.0), (c4, 5.0)):
+        b = bests[bests["거리(km)"] == km]
+        if b.empty:
+            col.metric(f"{km:g}km 최고 기록", "-")
+        else:
+            col.metric(f"{km:g}km 최고 기록", b.iloc[0]["최고 기록"],
+                       f"페이스 {b.iloc[0]['페이스']} · {b.iloc[0]['달성일']:%m/%d}", delta_color="off")
+    if goal_km and not weekly.empty:
+        rate = min(1.0, float(weekly.iloc[-1]["거리"]) / goal_km)
+        st.progress(rate, text=f"이번 주 러닝 목표 달성률 {rate * 100:.0f}%")
+    st.write("")
+
+    left, right = st.columns([1.1, 1], gap="large")
+    with left:
+        S.section("📝 러닝 기록 입력")
+        with st.container(border=True):
+            a1, a2 = st.columns(2)
+            day = a1.date_input("날짜", value=date.today(), max_value=date.today(), key="run_day")
+            choice = a2.selectbox("거리", ["3km", "5km", "직접 입력"], key="run_dist")
+            if choice == "직접 입력":
+                km = st.number_input("거리 (km)", 0.1, 100.0, 4.0, step=0.1, key="run_km")
+            else:
+                km = float(choice.replace("km", ""))
+            t1, t2 = st.columns(2)
+            minutes = t1.number_input("시간 (분)", 0, 600, 15 if km <= 3 else 27, key="run_min")
+            seconds = t2.number_input("시간 (초)", 0, 59, 30, key="run_sec")
+            memo = st.text_input("메모 (선택)", placeholder="컨디션, 코스, 날씨 등", key="run_memo")
+            total = minutes * 60 + seconds
+            pace = total / km if km and total else float("nan")
+            if total:
+                st.caption(f"이번 기록 → 페이스 **{D.fmt_pace(pace)}/km** · 평균 속도 **{km / (total / 3600):.1f} km/h**")
+            b = bests[bests["거리(km)"] == km]
+            if total and not b.empty and pace < D.parse_time(b.iloc[0]["최고 기록"]) / km:
+                st.success(f"지금 입력한 기록은 {km:g}km 최고 기록({b.iloc[0]['최고 기록']})보다 빨라요! 🔥")
+            save = st.button("러닝 저장", type="primary", width="stretch", key="run_save")
+        if save:
+            if not total:
+                st.error("시간을 입력해 주세요.")
+            else:
+                D.append_run({"날짜": day.isoformat(), "거리(km)": float(km),
+                              "시간": D.fmt_duration(total), "메모": memo})
+                flash = {"msg": f"{km:g}km {D.fmt_duration(total)} (페이스 {D.fmt_pace(pace)}) 저장 완료!"}
+                if not b.empty and pace < D.parse_time(b.iloc[0]["최고 기록"]) / km:
+                    flash["pr"] = f"{km:g}km 최고 기록 갱신! {b.iloc[0]['최고 기록']} → {D.fmt_duration(total)}"
+                st.session_state["run_flash"] = flash
+                st.rerun()
+    with right:
+        S.section("💡 러닝 인사이트")
+        S.insight_list(run_insights(run, settings))
+        S.section("🏃 최근 러닝")
+        if run.empty:
+            st.info("아직 러닝 기록이 없어요. 왼쪽에서 첫 기록을 남겨 보세요!", icon="🏃")
+        else:
+            recent = run.sort_values("날짜", ascending=False).head(6)
+            st.dataframe(recent[["날짜", "거리(km)", "시간", "페이스", "속도", "메모"]], hide_index=True, width="stretch",
+                         column_config={"날짜": st.column_config.DateColumn(format="MM/DD"),
+                                        "거리(km)": st.column_config.NumberColumn("거리", format="%.1f km"),
+                                        "페이스": st.column_config.TextColumn("페이스(/km)"),
+                                        "속도": st.column_config.NumberColumn("속도", format="%.1f km/h")})
+
+    if run.empty:
+        return
+    st.write("")
+    tab1, tab2, tab3 = st.tabs(["📈 페이스 추이", "📊 주간 거리", "✏️ 기록 관리"])
+    with tab1:
+        S.section("거리별 페이스 변화", "위로 갈수록 빠른 기록 · 점 = 각 러닝, 선 = 최근 5회 평균")
+        show_chart(C.run_pace_line(run))
+        st.dataframe(bests, hide_index=True, width="stretch",
+                     column_config={"거리(km)": st.column_config.NumberColumn("거리", format="%.1f km"),
+                                    "페이스": st.column_config.TextColumn("페이스(/km)"),
+                                    "달성일": st.column_config.DateColumn(format="YYYY-MM-DD"),
+                                    "횟수": st.column_config.NumberColumn("달린 횟수", format="%d회")})
+    with tab2:
+        S.section("주별 러닝 거리", f"목표 주 {goal_km:g}km" if goal_km else "")
+        show_chart(C.run_weekly_bar(weekly.tail(16), goal_km))
+        m1, m2, m3 = st.columns(3)
+        m1.metric("총 거리", f"{run['거리(km)'].sum():,.0f} km")
+        m2.metric("주 평균", f"{weekly['횟수'].mean():.1f}회 · {weekly['거리'].mean():.1f} km")
+        m3.metric("평균 페이스", D.fmt_pace(run["초"].sum() / run["거리(km)"].sum()))
+    with tab3:
+        st.caption("셀을 더블클릭해 수정하고, 행을 선택해 🗑️로 삭제하세요. 시간은 '분:초'(예: 27:45)로 입력해요. "
+                   "변경 후 **변경사항 저장**을 눌러 주세요.")
+        view = run.sort_values("날짜", ascending=False)
+        edited = st.data_editor(
+            view[D.RUN_COLS], num_rows="dynamic", hide_index=True, width="stretch", height=420,
+            key=f"run_editor_{len(view)}",
+            column_config={
+                "날짜": st.column_config.DateColumn(required=True, format="YYYY-MM-DD"),
+                "거리(km)": st.column_config.NumberColumn(min_value=0.1, max_value=100.0, step=0.1, required=True),
+                "시간": st.column_config.TextColumn(required=True, help="분:초 (예: 27:45)"),
+                "메모": st.column_config.TextColumn(),
+            })
+        if st.button("변경사항 저장", type="primary", key="run_edit_save"):
+            new = edited.dropna(subset=["날짜", "거리(km)", "시간"])
+            bad = new[new["시간"].map(D.parse_time).isna()]
+            if not bad.empty:
+                st.error("시간 형식이 잘못된 행이 있어요. '분:초'(예: 27:45)로 입력해 주세요.")
+            else:
+                D.save_run(new)
+                st.toast(f"저장 완료! (총 {len(new)}건)", icon="✅")
+                st.rerun()
+
+
+# =====================================================================
+# 6. 목표 · 설정
 # =====================================================================
 def page_settings():
     S.hero("목표 · 설정", "주간 목표와 운동별 목표 무게를 정하고, 운동 목록을 관리하세요.")
@@ -385,6 +544,8 @@ def page_settings():
         S.section("🎯 주간 목표")
         with st.container(border=True):
             goal = st.slider("일주일에 운동할 날 수", 1, 7, int(settings["weekly_goal"]))
+            run_goal = st.number_input("주간 러닝 목표 거리 (km)", 0.0, 200.0,
+                                       float(settings.get("run_weekly_km") or 0), step=1.0)
             S.section("🏋️ 운동별 목표 무게")
             tdf = pd.DataFrame(list(settings.get("targets", {}).items()), columns=["운동명", "목표 무게(kg)"])
             tdf = st.data_editor(tdf, num_rows="dynamic", hide_index=True, width="stretch", key="targets",
@@ -394,7 +555,7 @@ def page_settings():
                                  })
             if st.button("목표 저장", type="primary", width="stretch"):
                 tdf = tdf.dropna()
-                D.save_settings({**settings, "weekly_goal": goal,
+                D.save_settings({**settings, "weekly_goal": goal, "run_weekly_km": float(run_goal),
                                  "targets": {r["운동명"]: float(r["목표 무게(kg)"]) for _, r in tdf.iterrows()}})
                 st.toast("목표를 저장했어요!", icon="🎯")
     with c2:
@@ -427,6 +588,10 @@ def sidebar() -> None:
                 f'<div class="side-stat">📁 기록 <b>{len(df):,}</b>건 · 운동 <b>{df["운동명"].nunique()}</b>종</div>'
                 f'<div class="side-stat">📆 {df["날짜"].min():%Y.%m.%d} ~ {df["날짜"].max():%Y.%m.%d}</div>',
                 unsafe_allow_html=True)
+        run = D.load_run()
+        if not run.empty:
+            st.markdown(f'<div class="side-stat">🏃 러닝 <b>{len(run)}</b>회 · <b>{run["거리(km)"].sum():,.0f}</b>km</div>',
+                        unsafe_allow_html=True)
 
 
 pages = {
@@ -435,6 +600,7 @@ pages = {
         st.Page(page_record, title="기록 추가", icon=":material/edit_note:", url_path="record"),
         st.Page(page_manage, title="기록 관리", icon=":material/table_view:", url_path="manage"),
         st.Page(page_analysis, title="통계 분석", icon=":material/insights:", url_path="analysis"),
+        st.Page(page_running, title="러닝", icon=":material/directions_run:", url_path="running"),
     ],
     "설정": [st.Page(page_settings, title="목표 · 설정", icon=":material/tune:", url_path="settings")],
 }
