@@ -9,7 +9,7 @@
     core/data.py    데이터 입출력 · 지표 계산 · 분석
     core/charts.py  Altair 차트
     core/style.py   디자인(CSS) · UI 컴포넌트
-    data/           운동 기록, 러닝 기록, 운동 마스터, 설정 파일
+    data/           운동 기록, 러닝 기록, 인바디 측정, 운동 마스터, 설정 파일
 """
 from datetime import date, timedelta
 
@@ -608,7 +608,105 @@ def page_running():
 
 
 # =====================================================================
-# 6. 목표 · 설정
+# 6. 인바디
+# =====================================================================
+def page_inbody():
+    S.hero("인바디", "체성분 측정 결과로 운동의 효과를 숫자로 확인해요. 근육은 늘고, 지방은 줄었는지 한눈에 볼 수 있어요.",
+           eyebrow="MY BODY COMPOSITION")
+    ib = D.load_inbody()
+    if ib.empty:
+        st.info("아직 인바디 기록이 없어요. 아래 **측정 기록 관리**에서 첫 측정 결과를 입력해 보세요.", icon="📏")
+    else:
+        first, last = ib.iloc[0], ib.iloc[-1]
+        prev = ib.iloc[-2] if len(ib) >= 2 else first
+        S.section("📏 최근 측정", f"{last['측정일']:%Y.%m.%d} · 첫 측정({first['측정일']:%Y.%m.%d}) 대비 변화")
+
+        def card(col, name, unit):
+            dec = 2 if name in ("복부지방률", "무기질(kg)") else 0 if name in ("기초대사량(kcal)", "인바디점수", "내장지방레벨") else 1
+            v, d = last[name], last[name] - first[name]
+            good = D.INBODY_GOOD.get(name, 0)
+            col.metric(name.split("(")[0], f"{v:,.{dec}f}{unit}", f"{d:+,.{dec}f}{unit}",
+                       delta_color="normal" if good > 0 else "inverse" if good < 0 else "off")
+
+        c = st.columns(4)
+        card(c[0], "골격근량(kg)", "kg")
+        card(c[1], "체지방량(kg)", "kg")
+        card(c[2], "체지방률(%)", "%")
+        card(c[3], "인바디점수", "점")
+        c = st.columns(4)
+        card(c[0], "체중(kg)", "kg")
+        card(c[1], "기초대사량(kcal)", "kcal")
+        card(c[2], "내장지방레벨", "")
+        card(c[3], "BMI", "")
+
+        st.write("")
+        left, right = st.columns([1.4, 1], gap="large")
+        with left:
+            S.section("💪 골격근량 vs 체지방량", "초록 = 골격근량, 빨강 = 체지방량")
+            show_chart(C.inbody_compare(ib))
+        with right:
+            S.section("💡 인바디 인사이트")
+            dm, df_ = last["골격근량(kg)"] - first["골격근량(kg)"], last["체지방량(kg)"] - first["체지방량(kg)"]
+            dw = last["체중(kg)"] - first["체중(kg)"]
+            days = (last["측정일"] - first["측정일"]).days
+            items = [
+                ("📅", f"{first['측정일']:%Y.%m.%d}부터 <b>{len(ib)}번</b> 측정했어요 (약 <b>{days // 30}개월</b>)."),
+                ("💪", f"골격근량 <b>{first['골격근량(kg)']:g} → {last['골격근량(kg)']:g}kg</b> (<b>{dm:+.1f}kg</b>), "
+                       f"체지방량 <b>{first['체지방량(kg)']:g} → {last['체지방량(kg)']:g}kg</b> (<b>{df_:+.1f}kg</b>)"),
+                ("🔥", f"체지방률은 <b>{first['체지방률(%)']:g}% → {last['체지방률(%)']:g}%</b>로 "
+                       f"<b>{first['체지방률(%)'] - last['체지방률(%)']:.1f}%p</b> 낮아졌어요."),
+            ]
+            if abs(dw) <= 2 and dm > 0 and df_ < 0:
+                items.append(("⚖️", f"체중은 거의 그대로(<b>{dw:+.1f}kg</b>)인데 근육은 늘고 지방은 줄었어요. "
+                                    f"<b>지방을 근육으로 바꾼 체성분 개선(바디 리컴포지션)</b>이에요."))
+            items.append(("⚡", f"기초대사량이 <b>{last['기초대사량(kcal)'] - first['기초대사량(kcal)']:+.0f}kcal</b> 늘어 "
+                                f"가만히 있어도 하루에 더 많은 에너지를 써요."))
+            if len(ib) >= 2:
+                items.append(("🆕", f"직전 측정({prev['측정일']:%m/%d}) 대비 골격근량 "
+                                    f"<b>{last['골격근량(kg)'] - prev['골격근량(kg)']:+.1f}kg</b>, 체지방량 "
+                                    f"<b>{last['체지방량(kg)'] - prev['체지방량(kg)']:+.1f}kg</b>"))
+            S.insight_list(items)
+
+        S.section("📈 항목별 변화")
+        metrics = [("인바디점수", "#4C6EF5"), ("체지방률(%)", "#F03E3E"), ("기초대사량(kcal)", "#F59F00"),
+                   ("체중(kg)", "#868E96"), ("내장지방레벨", "#E64980"), ("체수분(L)", "#228BE6"),
+                   ("단백질(kg)", "#12B886"), ("무기질(kg)", "#7950F2"), ("복부지방률", "#FD7E14")]
+        for i in range(0, len(metrics), 3):
+            cols = st.columns(3, gap="medium")
+            for col, (name, color) in zip(cols, metrics[i:i + 3]):
+                with col:
+                    st.markdown(f"**{name}**")
+                    show_chart(C.inbody_metric(ib, name, color))
+
+        if len(ib) >= 2:
+            S.section("🏋️ 측정 구간별 운동량과 몸 변화", "이전 측정 다음날 ~ 이번 측정일 사이의 운동 기록")
+            per = D.inbody_periods(ib, D.load_log(), D.load_run())
+            st.dataframe(per, hide_index=True, width="stretch",
+                         column_config={
+                             "총 볼륨(kg)": st.column_config.NumberColumn(format="%.0f kg"),
+                             "러닝(km)": st.column_config.NumberColumn(format="%.1f km"),
+                             "벤치 1RM": st.column_config.NumberColumn("벤치 1RM(구간 끝)", format="%.1f kg"),
+                             "스쿼트 1RM": st.column_config.NumberColumn("스쿼트 1RM(구간 끝)", format="%.1f kg"),
+                             "골격근량 변화": st.column_config.NumberColumn(format="%+.1f kg"),
+                             "체지방량 변화": st.column_config.NumberColumn(format="%+.1f kg"),
+                         })
+            if (per["비고"] != "").any():
+                st.caption("※ 앱의 운동 기록이 시작되기 전 기간은 운동량에 포함되지 않아요.")
+
+    with st.expander("✏️ 측정 기록 관리 (추가 · 수정 · 삭제)", expanded=ib.empty):
+        st.caption("인바디 앱이나 결과지의 숫자를 그대로 입력하세요. 맨 아래 행에서 새 측정을 추가하고 **저장**을 누르세요.")
+        edited = st.data_editor(
+            ib if not ib.empty else pd.DataFrame(columns=D.INBODY_COLS), num_rows="dynamic", hide_index=True,
+            width="stretch", key=f"inbody_editor_{len(ib)}",
+            column_config={"측정일": st.column_config.DateColumn(required=True, format="YYYY-MM-DD")})
+        if st.button("인바디 기록 저장", type="primary"):
+            D.save_inbody(edited)
+            st.toast("인바디 기록을 저장했어요!", icon="📏")
+            st.rerun()
+
+
+# =====================================================================
+# 7. 목표 · 설정
 # =====================================================================
 def page_settings():
     S.hero("목표 · 설정", "주간 목표와 운동별 목표 무게를 정하고, 운동 목록을 관리하세요.")
@@ -663,6 +761,10 @@ def sidebar() -> None:
                 f'<div class="side-stat">📁 기록 <b>{len(df):,}</b>건 · 운동 <b>{df["운동명"].nunique()}</b>종</div>'
                 f'<div class="side-stat">📆 {df["날짜"].min():%Y.%m.%d} ~ {df["날짜"].max():%Y.%m.%d}</div>',
                 unsafe_allow_html=True)
+        ib = D.load_inbody()
+        if not ib.empty:
+            st.markdown(f'<div class="side-stat">📏 인바디 <b>{len(ib)}</b>회 · 골격근량 <b>{ib.iloc[-1]["골격근량(kg)"]:g}</b>kg</div>',
+                        unsafe_allow_html=True)
         run = D.load_run()
         if not run.empty:
             st.markdown(f'<div class="side-stat">🏃 러닝 <b>{len(run)}</b>회 · <b>{run["거리(km)"].sum():,.0f}</b>km</div>',
@@ -676,6 +778,7 @@ pages = {
         st.Page(page_manage, title="기록 관리", icon=":material/table_view:", url_path="manage"),
         st.Page(page_analysis, title="통계 분석", icon=":material/insights:", url_path="analysis"),
         st.Page(page_running, title="러닝", icon=":material/directions_run:", url_path="running"),
+        st.Page(page_inbody, title="인바디", icon=":material/monitor_weight:", url_path="inbody"),
     ],
     "설정": [st.Page(page_settings, title="목표 · 설정", icon=":material/tune:", url_path="settings")],
 }
