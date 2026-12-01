@@ -233,7 +233,7 @@ run_df = pd.DataFrame(REAL_RUNS, columns=["날짜", "거리(km)", "시간", "메
 run_df.to_csv(DATA_DIR / "running_log.csv", index=False, encoding="utf-8-sig")
 
 # ---------------- 3) 설정 ----------------
-settings = {"weekly_goal": 5, "targets": {}, "run_weekly_km": 10.0}
+settings = {"weekly_goal": 5, "targets": {"벤치프레스": 120.0, "스쿼트": 150.0}, "run_weekly_km": 10.0}  # 2027 목표 1RM
 (DATA_DIR / "settings.json").write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
 
 print(f"운동 {len(ex_df)}종, 기록 {len(log_df)}건, 운동일 {log_df['날짜'].nunique()}일, "
