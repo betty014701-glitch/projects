@@ -625,7 +625,9 @@ def page_inbody():
             dec = 2 if name in ("복부지방률", "무기질(kg)") else 0 if name in ("기초대사량(kcal)", "인바디점수", "내장지방레벨") else 1
             v, d = last[name], last[name] - first[name]
             good = D.INBODY_GOOD.get(name, 0)
-            col.metric(name.split("(")[0], f"{v:,.{dec}f}{unit}", f"{d:+,.{dec}f}{unit}",
+            ref = D.inbody_ref_value(name, last)
+            tip = None if ref is None else f"{D.INBODY_REF[name]['label']} → 내 수치와 차이 {v - ref:+,.{dec}f}{unit}"
+            col.metric(name.split("(")[0], f"{v:,.{dec}f}{unit}", f"{d:+,.{dec}f}{unit}", help=tip,
                        delta_color="normal" if good > 0 else "inverse" if good < 0 else "off")
 
         c = st.columns(4)
@@ -642,7 +644,7 @@ def page_inbody():
         st.write("")
         left, right = st.columns([1.4, 1], gap="large")
         with left:
-            S.section("💪 골격근량 vs 체지방량", "초록 = 골격근량, 빨강 = 체지방량")
+            S.section("💪 골격근량 vs 체지방량", "실선 = 내 수치, 점선 = 같은 체중의 20~30대 남성 평균")
             show_chart(C.inbody_compare(ib))
         with right:
             S.section("💡 인바디 인사이트")
@@ -667,9 +669,16 @@ def page_inbody():
                                     f"<b>{last['체지방량(kg)'] - prev['체지방량(kg)']:+.1f}kg</b>"))
             S.insight_list(items)
 
-        S.section("📈 항목별 변화")
-        metrics = [("인바디점수", "#4C6EF5"), ("체지방률(%)", "#F03E3E"), ("기초대사량(kcal)", "#F59F00"),
-                   ("체중(kg)", "#868E96"), ("내장지방레벨", "#E64980"), ("체수분(L)", "#228BE6"),
+        S.section("📊 20~30대 남성 평균과 비교", f"{last['측정일']:%Y.%m.%d} 측정 기준")
+        cmp = D.inbody_vs_ref(ib)
+        st.dataframe(cmp, hide_index=True, width="stretch",
+                     column_config={"차이": st.column_config.NumberColumn(format="%+.2f"),
+                                    "비교선": st.column_config.NumberColumn(format="%.2f"),
+                                    "내 수치": st.column_config.NumberColumn(format="%.2f")})
+
+        S.section("📈 항목별 변화", "점선 = 20~30대 남성 평균(또는 권장 기준), 연한 초록 = 좋은 쪽 / 정상 범위")
+        metrics = [("인바디점수", "#4C6EF5"), ("체지방률(%)", "#F03E3E"), ("BMI", "#868E96"),
+                   ("기초대사량(kcal)", "#F59F00"), ("내장지방레벨", "#E64980"), ("체수분(L)", "#228BE6"),
                    ("단백질(kg)", "#12B886"), ("무기질(kg)", "#7950F2"), ("복부지방률", "#FD7E14")]
         for i in range(0, len(metrics), 3):
             cols = st.columns(3, gap="medium")
@@ -677,6 +686,10 @@ def page_inbody():
                 with col:
                     st.markdown(f"**{name}**")
                     show_chart(C.inbody_metric(ib, name, color))
+        links = " · ".join(f"[{k}]({u})" for k, u in D.INBODY_REF_SRC.items())
+        st.caption("※ 평균선 출처: " + links + "  \n"
+                   "골격근량·체지방량 평균은 한국 18~39세 남성 평균 비율(체중의 43.5%, 22.9%)에 내 체중을 곱한 값이에요. "
+                   "기초대사량·체수분·단백질·무기질은 키에 따라 표준이 달라 믿을 만한 연령 평균이 없어 선을 넣지 않았어요.")
 
         if len(ib) >= 2:
             S.section("🏋️ 측정 구간별 운동량과 몸 변화", "이전 측정 다음날 ~ 이번 측정일 사이의 운동 기록")
