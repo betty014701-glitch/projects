@@ -156,6 +156,15 @@ def fmt_pace(sec_per_km: float) -> str:
     return f"{sec // 60}'{sec % 60:02d}\""
 
 
+def dist_group(km: float) -> str:
+    """거리 구간: 2.5~4km → 3km, 4km 이상 → 5km, 그 외 → 기타 (GPS 오차로 3.08km 등이 나와도 같은 구간)"""
+    if 2.5 <= km < 4:
+        return "3km"
+    if km >= 4:
+        return "5km"
+    return "기타"
+
+
 def load_raw_run() -> pd.DataFrame:
     return _read_csv(str(RUN_FILE), _mtime(RUN_FILE), tuple(RUN_COLS)).copy()
 
@@ -166,7 +175,7 @@ def load_run() -> pd.DataFrame:
 
 
 def enrich_run(raw: pd.DataFrame) -> pd.DataFrame:
-    extra = ["초", "페이스초", "페이스", "속도"]
+    extra = ["구간", "초", "페이스초", "페이스", "속도"]
     if raw.empty:
         return pd.DataFrame(columns=RUN_COLS + extra)
     df = raw.copy()
@@ -174,6 +183,7 @@ def enrich_run(raw: pd.DataFrame) -> pd.DataFrame:
     df["메모"] = df["메모"].fillna("").astype(str)
     df["거리(km)"] = pd.to_numeric(df["거리(km)"], errors="coerce").fillna(0.0).astype(float)
     df["시간"] = df["시간"].fillna("").astype(str)
+    df["구간"] = df["거리(km)"].map(dist_group)
     df["초"] = df["시간"].map(parse_time)
     ok = (df["거리(km)"] > 0) & (df["초"] > 0)
     df["페이스초"] = np.where(ok, df["초"] / df["거리(km)"].where(ok, 1), np.nan)
@@ -214,15 +224,19 @@ def run_weekly(run: pd.DataFrame) -> pd.DataFrame:
 
 
 def run_bests(run: pd.DataFrame) -> pd.DataFrame:
-    """거리별 최고 기록(가장 빠른 페이스)"""
+    """거리 구간별 최고 기록(가장 빠른 페이스)과 가장 느린 기록"""
+    cols = ["구간", "거리(km)", "최고 기록", "페이스", "달성일", "가장 느린 페이스", "횟수"]
     d = run.dropna(subset=["페이스초"])
     if d.empty:
-        return pd.DataFrame(columns=["거리(km)", "최고 기록", "페이스", "달성일", "횟수"])
-    idx = d.groupby("거리(km)")["페이스초"].idxmin()
-    best = d.loc[idx, ["거리(km)", "초", "페이스", "날짜"]].copy()
+        return pd.DataFrame(columns=cols)
+    g = d.groupby("구간")["페이스초"]
+    best = d.loc[g.idxmin(), ["구간", "거리(km)", "초", "페이스", "날짜"]].copy()
     best["최고 기록"] = best["초"].map(fmt_duration)
-    best["횟수"] = best["거리(km)"].map(d.groupby("거리(km)").size())
-    return best.rename(columns={"날짜": "달성일"})[["거리(km)", "최고 기록", "페이스", "달성일", "횟수"]]
+    best["가장 느린 페이스"] = best["구간"].map(g.max().map(fmt_pace))
+    best["횟수"] = best["구간"].map(d.groupby("구간").size())
+    order = {"3km": 0, "5km": 1, "기타": 2}
+    best = best.rename(columns={"날짜": "달성일"}).sort_values("구간", key=lambda c: c.map(order))
+    return best[cols]
 
 
 # =====================================================================

@@ -191,7 +191,7 @@ def run_pace_line(run: pd.DataFrame):
     """거리별 페이스 추이 (위로 갈수록 빠름)"""
     d = run.dropna(subset=["페이스초"]).copy()
     d["date"] = pd.to_datetime(d["날짜"])
-    d["dist"] = d["거리(km)"].map(lambda k: f"{k:g}km" if k in (3, 5) else "기타")
+    d["dist"] = d["구간"]
     d = d.rename(columns={"페이스초": "pace", "페이스": "pace_txt", "시간": "time", "거리(km)": "km"})
     d = d.sort_values("date")
     d["trend"] = d.groupby("dist")["pace"].transform(lambda x: x.rolling(5, min_periods=1, center=True).mean())
