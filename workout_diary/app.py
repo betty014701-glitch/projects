@@ -706,7 +706,63 @@ def page_inbody():
 
 
 # =====================================================================
-# 7. 목표 · 설정
+# 7. 연간 목표
+# =====================================================================
+def page_goals():
+    goals = D.load_goals()
+    year = goals.get("year", date.today().year + 1)
+    S.hero(f"{year} 목표", "내년 목표까지 얼마나 왔는지, 분기마다 어디까지 가야 하는지, 어떻게 운동할지를 한 화면에 정리했어요.",
+           eyebrow=f"MY {year} GOALS")
+    if not goals:
+        st.info("아직 목표가 없어요. data/goals.json에 목표를 적어 주세요.", icon="🎯")
+        return
+    status = D.goal_status(goals, D.load_log(), D.load_inbody())
+    ms = pd.DataFrame(goals.get("milestones", []))
+
+    S.section("🎯 목표 달성 현황", f"{goals.get('set_on', '')} 기준 출발 · {year}년 말까지 약 {int(status['남은 개월'].iloc[0])}개월")
+    cols = st.columns(len(status))
+    for col, (_, r) in zip(cols, status.iterrows()):
+        with col:
+            with st.container(border=True):
+                st.metric(r["목표"], f"{r['현재']:g}{r['단위']}", f"목표 {r['목표값']:g}{r['단위']}", delta_color="off")
+                st.progress(float(r["달성률"]), text=f"달성률 {r['달성률'] * 100:.0f}%")
+                st.caption(f"남은 양 **{r['남은 양']:g}{r['단위']}** · 한 달에 약 **{r['월 필요량']:.1f}{r['단위']}**")
+
+    items = []
+    for _, r in status.iterrows():
+        pct = (r["목표값"] - r["시작"]) / r["시작"] * 100 if r["시작"] else 0
+        items.append(("📌", f"<b>{r['목표']}</b> {r['시작']:g} → {r['목표값']:g}{r['단위']} "
+                            f"(<b>{pct:+.0f}%</b>) — 한 달에 약 <b>{r['월 필요량']:.1f}{r['단위']}</b>씩 올리면 돼요."))
+    rm = status[status["목표"].str.contains("1RM")]
+    if not rm.empty:
+        items.append(("🏋️", "올해는 벤치 +55kg, 스쿼트 +80kg를 올렸지만 무게가 무거울수록 오르는 속도는 느려져요. "
+                            "그래서 내년 목표는 분기마다 증가 폭을 조금씩 줄여서 잡았어요."))
+    S.insight_list(items)
+
+    if not ms.empty:
+        st.write("")
+        S.section("🗓️ 분기별 중간 목표", "점선 = 분기별로 도달할 값 · 빨간 점 = 현재")
+        cur = dict(zip(status["목표"], status["현재"]))
+        units = dict(zip(status["목표"], status["단위"]))
+        names = [c for c in ms.columns if c != "시점"]
+        for i in range(0, len(names), 2):
+            cs = st.columns(2, gap="large")
+            for c, name in zip(cs, names[i:i + 2]):
+                with c:
+                    st.markdown(f"**{name}**")
+                    show_chart(C.goal_path(ms, name, cur.get(name), units.get(name, "")))
+        st.dataframe(ms, hide_index=True, width="stretch")
+
+    plan = D.load_plan()
+    if plan:
+        st.write("")
+        S.section("📋 목표를 위한 운동 계획")
+        with st.container(border=True):
+            st.markdown(plan)
+
+
+# =====================================================================
+# 8. 목표 · 설정
 # =====================================================================
 def page_settings():
     S.hero("목표 · 설정", "주간 목표와 운동별 목표 무게를 정하고, 운동 목록을 관리하세요.")
@@ -779,6 +835,7 @@ pages = {
         st.Page(page_analysis, title="통계 분석", icon=":material/insights:", url_path="analysis"),
         st.Page(page_running, title="러닝", icon=":material/directions_run:", url_path="running"),
         st.Page(page_inbody, title="인바디", icon=":material/monitor_weight:", url_path="inbody"),
+        st.Page(page_goals, title="2027 목표", icon=":material/flag:", url_path="goals"),
     ],
     "설정": [st.Page(page_settings, title="목표 · 설정", icon=":material/tune:", url_path="settings")],
 }
