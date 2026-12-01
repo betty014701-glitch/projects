@@ -3,6 +3,7 @@
 - workout_log.csv : 날짜, 운동명, 세트, 횟수, 무게(kg), 메모
 - exercises.csv   : 운동명, 부위, 구분, 장비   (운동명으로 기록과 연결)
 - running_log.csv : 날짜, 거리(km), 시간(분:초), 메모   (러닝 기록, 근력 기록과 별도 관리)
+- inbody.csv      : 측정일, 인바디점수, 체중, 골격근량, 체지방량, 체지방률, BMI, 기초대사량 등 (인바디 측정 결과)
 - settings.json   : weekly_goal, targets, run_weekly_km
 """
 from __future__ import annotations
@@ -21,10 +22,16 @@ LOG_FILE = DATA_DIR / "workout_log.csv"
 EX_FILE = DATA_DIR / "exercises.csv"
 SETTINGS_FILE = DATA_DIR / "settings.json"
 RUN_FILE = DATA_DIR / "running_log.csv"
+INBODY_FILE = DATA_DIR / "inbody.csv"
 
 LOG_COLS = ["날짜", "운동명", "세트", "횟수", "무게(kg)", "메모"]
 EX_COLS = ["운동명", "부위", "구분", "장비"]
 RUN_COLS = ["날짜", "거리(km)", "시간", "메모"]
+INBODY_COLS = ["측정일", "인바디점수", "체중(kg)", "골격근량(kg)", "체지방량(kg)", "체지방률(%)", "BMI",
+               "기초대사량(kcal)", "복부지방률", "내장지방레벨", "체수분(L)", "단백질(kg)", "무기질(kg)"]
+# 지표별 '좋아지는 방향' (+1: 높을수록 좋음, -1: 낮을수록 좋음, 0: 판단하지 않음)
+INBODY_GOOD = {"인바디점수": 1, "체중(kg)": 0, "골격근량(kg)": 1, "체지방량(kg)": -1, "체지방률(%)": -1, "BMI": 0,
+               "기초대사량(kcal)": 1, "복부지방률": -1, "내장지방레벨": -1, "체수분(L)": 1, "단백질(kg)": 1, "무기질(kg)": 1}
 PARTS = ["가슴", "등", "하체", "어깨", "팔", "기타"]
 PART_COLORS = {
     "가슴": "#4C6EF5", "등": "#12B886", "하체": "#F03E3E",
@@ -108,6 +115,52 @@ def add_exercise(name: str, part: str, kind: str, equip: str = "-") -> None:
     ex = load_exercises()
     if name not in set(ex["운동명"]):
         save_exercises(pd.concat([ex, pd.DataFrame([[name, part, kind, equip]], columns=EX_COLS)]))
+
+
+def load_inbody() -> pd.DataFrame:
+    """인바디 측정 기록 (측정일 순)"""
+    df = _read_csv(str(INBODY_FILE), _mtime(INBODY_FILE), tuple(INBODY_COLS)).copy()
+    if df.empty:
+        return pd.DataFrame(columns=INBODY_COLS)
+    df["측정일"] = pd.to_datetime(df["측정일"]).dt.date
+    for c in INBODY_COLS[1:]:
+        df[c] = pd.to_numeric(df[c], errors="coerce")
+    return df.sort_values("측정일").reset_index(drop=True)
+
+
+def save_inbody(df: pd.DataFrame) -> None:
+    DATA_DIR.mkdir(exist_ok=True)
+    out = df[INBODY_COLS].dropna(subset=["측정일"]).copy()
+    out["측정일"] = pd.to_datetime(out["측정일"]).dt.strftime("%Y-%m-%d")
+    out.sort_values("측정일").to_csv(INBODY_FILE, index=False, encoding="utf-8-sig")
+
+
+def inbody_periods(inbody: pd.DataFrame, log: pd.DataFrame, run: pd.DataFrame) -> pd.DataFrame:
+    """인바디 측정 구간별(이전 측정 다음날 ~ 이번 측정일) 운동량과 몸 변화"""
+    rows = []
+    for i in range(1, len(inbody)):
+        prev, cur = inbody.iloc[i - 1], inbody.iloc[i]
+        start, end = prev["측정일"] + timedelta(days=1), cur["측정일"]
+        g = log[(log["날짜"] >= start) & (log["날짜"] <= end)] if not log.empty else log
+        r = run[(run["날짜"] >= start) & (run["날짜"] <= end)] if not run.empty else run
+
+        def rm(name):  # 구간 마지막 시점까지의 최고 추정 1RM
+            h = log[(log["운동명"] == name) & (log["날짜"] <= end)] if not log.empty else log
+            return float(h["추정1RM"].max()) if not h.empty else np.nan
+
+        rows.append({
+            "구간": f"{prev['측정일']:%m/%d} → {cur['측정일']:%m/%d}",
+            "기간(일)": (end - prev["측정일"]).days,
+            "운동일": int(g["날짜"].nunique()) if not g.empty else 0,
+            "총 볼륨(kg)": float(g["볼륨"].sum()) if not g.empty else 0.0,
+            "러닝(km)": float(r["거리(km)"].sum()) if not r.empty else 0.0,
+            "벤치 1RM": rm("벤치프레스"), "스쿼트 1RM": rm("스쿼트"),
+            "골격근량 변화": cur["골격근량(kg)"] - prev["골격근량(kg)"],
+            "체지방량 변화": cur["체지방량(kg)"] - prev["체지방량(kg)"],
+            "비고": (f"운동 기록은 {log['날짜'].min():%m/%d}부터" if not log.empty and log["날짜"].min() > start
+                   else ""),
+        })
+    return pd.DataFrame(rows)
 
 
 def load_settings() -> dict:

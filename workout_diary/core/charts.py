@@ -202,6 +202,40 @@ def daily_part_bar(df: pd.DataFrame, frame: pd.DataFrame):
 
 
 # =====================================================================
+# 인바디 차트
+# =====================================================================
+def inbody_compare(df: pd.DataFrame):
+    """골격근량 vs 체지방량 (kg) — 근육은 늘고 지방은 줄었는지 한눈에"""
+    d = df[["측정일", "골격근량(kg)", "체지방량(kg)"]].rename(columns={"측정일": "date"})
+    d["date"] = pd.to_datetime(d["date"])
+    long = d.melt("date", var_name="metric", value_name="kg")
+    long["metric"] = long["metric"].str.replace("(kg)", "", regex=False)
+    scale = alt.Scale(domain=["골격근량", "체지방량"], range=["#12B886", "#F03E3E"])
+    base = alt.Chart(long).encode(
+        x=alt.X("date:T", title=None, axis=alt.Axis(format="%y.%m.%d", values=list(d["date"]))),
+        y=alt.Y("kg:Q", title="kg"), color=alt.Color("metric:N", title=None, scale=scale))
+    line = base.mark_line(strokeWidth=3, point=alt.OverlayMarkDef(size=70, filled=True)).encode(
+        tooltip=[alt.Tooltip("date:T", title="측정일", format="%Y-%m-%d"), alt.Tooltip("metric:N", title="항목"),
+                 alt.Tooltip("kg:Q", title="kg", format=".1f")])
+    text = base.mark_text(dy=-14, fontWeight="bold", fontSize=12).encode(text=alt.Text("kg:Q", format=".1f"))
+    return _finish(alt.layer(line, text), 300)
+
+
+def inbody_metric(df: pd.DataFrame, col: str, color: str = PRIMARY):
+    """인바디 지표 1개의 측정일별 추이 (값 라벨 포함)"""
+    d = df[["측정일", col]].rename(columns={"측정일": "date", col: "v"}).dropna()
+    d["date"] = pd.to_datetime(d["date"])
+    base = alt.Chart(d).encode(
+        x=alt.X("date:T", title=None, axis=alt.Axis(format="%m/%d", values=list(d["date"]))),
+        y=alt.Y("v:Q", title=None, scale=alt.Scale(zero=False, padding=12)))
+    line = base.mark_line(strokeWidth=2.5, color=color, point=alt.OverlayMarkDef(size=55, filled=True, color=color))
+    text = base.mark_text(dy=-12, fontWeight="bold", fontSize=11, color="#374151").encode(text=alt.Text("v:Q", format="~g"))
+    tip = base.mark_circle(size=200, opacity=0).encode(
+        tooltip=[alt.Tooltip("date:T", title="측정일", format="%Y-%m-%d"), alt.Tooltip("v:Q", title=col)])
+    return _finish(alt.layer(line, text, tip), 190)
+
+
+# =====================================================================
 # 러닝 차트
 # =====================================================================
 PACE_LABEL = "floor(datum.value / 60) + \"'\" + (datum.value % 60 < 10 ? '0' : '') + floor(datum.value % 60) + '\"'"
