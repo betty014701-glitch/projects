@@ -7,7 +7,7 @@ data/ 폴더에 다음 4개 파일을 만든다.
   - running_log.csv : 러닝 기록 데이터 (실제 러닝 앱 기록, 2026.10~11)
   - settings.json   : 주간 목표 운동일수, 운동별 목표 무게
 
-※ 무게는 기억에 의존한 추정값이다. 실제 무게를 알게 되면 아래 ROUTINE 표의
+※ 벤치·스쿼트 1RM과 풀업 횟수의 처음/현재 값은 실제 기록, 그 밖의 무게는 기억에 의존한 추정값이다. 실제 무게를 알게 되면 아래 ROUTINE 표의
   '시작 무게', '현재 무게' 숫자만 고치고 다시 실행하면 된다.
     python scripts/make_sample_data.py
 """
@@ -31,11 +31,21 @@ DATA_DIR.mkdir(exist_ok=True)
 #                  (예: 벤치 90kg → 60×15, 70×12, 80×8, 90×5 처럼 세트별로 1줄씩 기록)
 #     "상승"     : 기구 운동. 첫 세트를 '현재값'으로 시작해 세트마다 '증가kg'씩 올린다. 값 = 첫 세트 무게
 #     "맨몸"     : 무게 0, 시작값/현재값 = 5개월 전/지금 횟수
-#   ※ 벤치 탑세트 40→95kg·스쿼트 60→120kg, 기구 첫 세트 40~50kg, 맨몸 운동 외의 값은 추정치
+#     "1RM"      : 시작값/현재값 = 처음/지금 1RM(kg). 주마다 같은 양씩 증량 (아래 '증량 기준')
+#                  세트 = 1RM의 60%×15 → 70%×12 → 80%×6 → 90%×3(탑세트), 4주마다 탑세트 대신 1RM×1 측정
+#     "맨몸최대" : 무게 0, 시작값/현재값 = 처음/지금 1세트 최대 횟수. 주마다 같은 양씩 증가
+#                  세트 = 최대 → 85% → 75% → 70% 횟수
+#   ※ 실제 정보: 벤치 1RM 40→95kg, 스쿼트 1RM 40→120kg, 풀업 최대 7→20개, 기구 첫 세트 40~50kg
+#
+# 증량 기준 (1RM·맨몸최대 종목) — 주(월~일) 단위로 같은 양씩 올린다
+#   첫 운동 주 = 시작값, 마지막 운동 주 = 현재값, 그 사이는 '주차 ÷ 전체 주차' 비율만큼 증가
+#   벤치 1RM : 22주 동안 40→95kg  → 매주 +2.5kg
+#   스쿼트 1RM: 21주 동안 40→120kg → 매주 약 +3.8kg (2.5kg 단위로 반올림 → +2.5/+5kg 번갈아)
+#   풀업 최대 : 22주 동안 7→20개   → 약 1.7주마다 +1개
 # =====================================================================
 ROUTINE = {  # 번호 = 분할 순서 (요일은 매주 쉬는 날에 따라 달라진다)
     0: [  # 1일차 - 가슴
-        ("벤치프레스", "가슴", "복합", "바벨", 4, 40, 95, "피라미드", 0),
+        ("벤치프레스", "가슴", "복합", "바벨", 4, 40, 95, "1RM", 0),
         ("체스트프레스 머신", "가슴", "복합", "머신", 2, 35, 50, "상승", 5),
         ("인클라인 벤치프레스", "가슴", "복합", "바벨", 3, 40, 60, "고정", 0),
         ("인클라인 체스트프레스 머신", "가슴", "복합", "머신", 2, 30, 45, "상승", 5),
@@ -43,7 +53,7 @@ ROUTINE = {  # 번호 = 분할 순서 (요일은 매주 쉬는 날에 따라 달
         ("딥스", "가슴", "복합", "맨몸", 4, 8, 15, "맨몸", 0),
     ],
     1: [  # 2일차 - 등
-        ("풀업", "등", "복합", "맨몸", 4, 4, 10, "맨몸", 0),
+        ("풀업", "등", "복합", "맨몸", 4, 7, 20, "맨몸최대", 0),
         ("랫풀다운 (넓은 그립)", "등", "복합", "머신", 3, 35, 50, "상승", 5),
         ("랫풀다운 (좁은 그립)", "등", "복합", "머신", 3, 35, 50, "상승", 5),
         ("시티드 로우", "등", "복합", "머신", 3, 35, 50, "상승", 5),
@@ -69,7 +79,7 @@ ROUTINE = {  # 번호 = 분할 순서 (요일은 매주 쉬는 날에 따라 달
         ("케이블 컬", "팔", "고립", "케이블", 3, 12.5, 22.5, "고정", 0),
     ],
     4: [  # 5일차 - 하체
-        ("스쿼트", "하체", "복합", "바벨", 4, 60, 120, "피라미드", 0),
+        ("스쿼트", "하체", "복합", "바벨", 4, 40, 120, "1RM", 0),
         ("레그프레스", "하체", "복합", "머신", 3, 35, 50, "상승", 10),
         ("레그 익스텐션", "하체", "고립", "머신", 3, 30, 45, "상승", 5),
         ("레그컬", "하체", "고립", "머신", 3, 25, 40, "상승", 5),
@@ -123,6 +133,27 @@ while monday <= END:
     schedule.update(week_plan(monday))
     monday += timedelta(days=7)
 
+RM_SETS = [(0.60, 15), (0.70, 12), (0.80, 6), (0.90, 3)]  # (1RM 대비 무게, 횟수) — 어느 세트도 추정 1RM이 실제 1RM을 넘지 않게
+MAX_SETS = [1.00, 0.85, 0.75, 0.70]                     # 1세트 최대 횟수 대비 세트별 횟수
+TEST_EVERY = 4                                           # 4주마다 1RM 측정
+
+
+def week_no(d: date) -> int:
+    """START가 속한 주를 0주차로 하는 주차 번호"""
+    return ((d - timedelta(days=d.weekday())) - (START - timedelta(days=START.weekday()))).days // 7
+
+
+# 부위별 첫/마지막 운동 주차 → 그 사이를 주 단위로 균등 증량
+work_days = sorted(d for d in schedule if START <= d <= END)
+first_wk = {p: min(week_no(d) for d in work_days if schedule[d] == p) for p in SPLIT}
+last_wk = {p: max(week_no(d) for d in work_days if schedule[d] == p) for p in SPLIT}
+
+
+def week_progress(day: date, part: str) -> float:
+    """증량 기준: (이번 주차 - 첫 주차) ÷ (마지막 주차 - 첫 주차)"""
+    return (week_no(day) - first_wk[part]) / max(1, last_wk[part] - first_wk[part])
+
+
 rows = []
 span = max(1, (END - START).days - 6)  # 마지막 주에 '현재값' 도달
 for day in sorted(d for d in schedule if START <= d <= END):
@@ -130,7 +161,24 @@ for day in sorted(d for d in schedule if START <= d <= END):
     progress = min(1.0, (day - START).days / span)
     for name, part, kind, equip, sets, start_v, now_v, mode, inc in plan:
         jitter = random.choice([-1, 0, 0, 1])
-        if mode == "맨몸":
+        if mode == "1RM":
+            wp = week_progress(day, part)
+            one_rm = progressed(start_v, now_v, wp, STEP[equip])
+            wk = week_no(day)
+            test = wk == last_wk[part] or ((wk - first_wk[part]) % TEST_EVERY == 0 and last_wk[part] - wk >= 2)
+            for ratio, base_reps in RM_SETS[-sets:]:
+                w = max(20.0, round(one_rm * ratio / STEP[equip]) * STEP[equip])  # 빈 바벨 20kg 이상
+                if ratio == RM_SETS[-1][0] and test:
+                    add(rows, day, name, 1, 1, one_rm, "1RM 측정")
+                elif ratio == RM_SETS[-1][0]:
+                    add(rows, day, name, 1, base_reps, w, "탑세트")
+                else:
+                    add(rows, day, name, 1, base_reps - random.choice([0, 0, 1]), w, "빌드업")
+        elif mode == "맨몸최대":
+            top = int(round(start_v + (now_v - start_v) * week_progress(day, part)))
+            for i, ratio in enumerate(MAX_SETS[:sets]):
+                add(rows, day, name, 1, max(1, round(top * ratio)), 0, "1세트(최대)" if i == 0 else f"{i + 1}세트")
+        elif mode == "맨몸":
             reps = int(round(start_v + (now_v - start_v) * progress)) + jitter
             add(rows, day, name, sets, reps, 0)
         elif mode == "피라미드":
