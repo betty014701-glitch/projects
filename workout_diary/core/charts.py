@@ -235,17 +235,20 @@ def inbody_metric(df: pd.DataFrame, col: str, color: str = PRIMARY):
     return _finish(alt.layer(line, text, tip), 190)
 
 
-def goal_path(milestones: pd.DataFrame, col: str, current: float | None, unit: str):
-    """분기별 중간 목표(점선)와 현재 위치(점)"""
+def goal_path(milestones: pd.DataFrame, col: str, current: float | None, unit: str, pace: bool = False):
+    """분기별 중간 목표(점선)와 현재 위치(점). pace=True면 초/km를 5'02" 형식으로, 빠를수록 위로"""
     d = milestones[["시점", col]].rename(columns={"시점": "when", col: "v"})
+    d["t"] = [f"{int(v) // 60}'{int(v) % 60:02d}\"" if pace else f"{v:g}" for v in d["v"]]
     order = list(d["when"])
+    yaxis = alt.Axis(labelExpr=PACE_LABEL) if pace else alt.Axis()
     line = alt.Chart(d).mark_line(strokeDash=[6, 4], strokeWidth=2.5, color="#94A3B8",
                                   point=alt.OverlayMarkDef(size=50, filled=True, color="#94A3B8")).encode(
         x=alt.X("when:O", sort=order, title=None, axis=alt.Axis(labelAngle=0, labelFontSize=10)),
-        y=alt.Y("v:Q", title=unit, scale=alt.Scale(zero=False, padding=10)),
-        tooltip=[alt.Tooltip("when:N", title="시점"), alt.Tooltip("v:Q", title="중간 목표")])
+        y=alt.Y("v:Q", title="페이스 (/km)" if pace else unit, axis=yaxis,
+                scale=alt.Scale(zero=False, padding=10, reverse=pace)),
+        tooltip=[alt.Tooltip("when:N", title="시점"), alt.Tooltip("t:N", title="중간 목표")])
     text = alt.Chart(d).mark_text(dy=-12, fontSize=11, color="#64748B").encode(
-        x=alt.X("when:O", sort=order), y="v:Q", text=alt.Text("v:Q", format="~g"))
+        x=alt.X("when:O", sort=order), y="v:Q", text="t:N")
     layers = [line, text]
     if current is not None and not pd.isna(current):
         now = alt.Chart(pd.DataFrame({"when": [order[0]], "v": [current], "t": [f"현재 {current:g}"]}))

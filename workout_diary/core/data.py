@@ -4,7 +4,7 @@
 - exercises.csv   : 운동명, 부위, 구분, 장비   (운동명으로 기록과 연결)
 - running_log.csv : 날짜, 거리(km), 시간(분:초), 메모   (러닝 기록, 근력 기록과 별도 관리)
 - inbody.csv      : 측정일, 인바디점수, 체중, 골격근량, 체지방량, 체지방률, BMI, 기초대사량 등 (인바디 측정 결과)
-- goals.json      : 연간 목표(벤치·스쿼트 1RM, 골격근량, 인바디점수)와 분기별 중간 목표
+- goals.json      : 연간 목표(벤치·스쿼트 1RM, 골격근량, 인바디점수, 러닝 페이스)와 분기별 중간 목표
 - plan_2027.md    : 목표를 위한 운동 계획 (화면에 그대로 보여 줌)
 - settings.json   : weekly_goal, targets, run_weekly_km
 """
@@ -177,8 +177,9 @@ def load_plan() -> str:
     return PLAN_FILE.read_text(encoding="utf-8") if PLAN_FILE.exists() else ""
 
 
-def goal_status(goals: dict, log: pd.DataFrame, inbody: pd.DataFrame) -> pd.DataFrame:
-    """목표별 현재값·달성률·남은 양·남은 기간에 필요한 월 증가량"""
+def goal_status(goals: dict, log: pd.DataFrame, inbody: pd.DataFrame, run: pd.DataFrame | None = None) -> pd.DataFrame:
+    """목표별 현재값·달성률·남은 양·남은 기간에 필요한 월 변화량
+    kind: exercise(추정 1RM 최고값) · inbody(최근 측정값) · run(거리 구간 최고 페이스, 초/km — 낮을수록 좋음)"""
     rows = []
     year = int(goals.get("year", date.today().year + 1))
     end = date(year, 12, 31)
@@ -188,15 +189,19 @@ def goal_status(goals: dict, log: pd.DataFrame, inbody: pd.DataFrame) -> pd.Data
             h = log[log["운동명"] == g["key"]] if not log.empty else log
             current = float(h["추정1RM"].max()) if not h.empty else np.nan
             when = h.loc[h["추정1RM"].idxmax(), "날짜"] if not h.empty else None
+        elif g["kind"] == "run":
+            h = run[run["구간"] == g["key"]].dropna(subset=["페이스초"]) if run is not None and not run.empty else None
+            current = float(h["페이스초"].min()) if h is not None and not h.empty else np.nan
+            when = h.loc[h["페이스초"].idxmin(), "날짜"] if h is not None and not h.empty else None
         else:
             current = float(inbody.iloc[-1][g["key"]]) if not inbody.empty else np.nan
             when = inbody.iloc[-1]["측정일"] if not inbody.empty else None
         base, target = float(g["baseline"]), float(g["target"])
-        span = target - base
+        span = target - base  # 페이스처럼 낮을수록 좋은 목표는 음수
         progress = 0.0 if pd.isna(current) or span == 0 else min(1.0, max(0.0, (current - base) / span))
-        rows.append({"목표": g["name"], "단위": g["unit"], "시작": base, "현재": current, "목표값": target,
-                     "달성률": progress, "남은 양": max(0.0, target - current) if not pd.isna(current) else np.nan,
-                     "월 필요량": max(0.0, target - current) / months_left if not pd.isna(current) else np.nan,
+        left = np.nan if pd.isna(current) else max(0.0, (target - current) * (1 if span >= 0 else -1))
+        rows.append({"목표": g["name"], "종류": g["kind"], "단위": g["unit"], "시작": base, "현재": current,
+                     "목표값": target, "달성률": progress, "남은 양": left, "월 필요량": left / months_left,
                      "기준일": when, "남은 개월": months_left})
     return pd.DataFrame(rows)
 
