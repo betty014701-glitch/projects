@@ -4,6 +4,7 @@ from __future__ import annotations
 import altair as alt
 import pandas as pd
 
+from . import data as D
 from .data import PART_COLORS, PARTS, RUN_COLOR, WEEKDAYS
 
 FONT = "Pretendard, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif"
@@ -204,35 +205,87 @@ def daily_part_bar(df: pd.DataFrame, frame: pd.DataFrame):
 # =====================================================================
 # 인바디 차트
 # =====================================================================
+def _ref_layers(d: pd.DataFrame, ref: dict, good: int, lo: float, hi: float, ycol: str = "v"):
+    """평균/기준 점선 + 좋은 쪽 연한 배경 + '평균 이상/이하' 라벨"""
+    x0, x1 = d["date"].min(), d["date"].max()
+    pad = pd.Timedelta(days=6)
+    avg = ref["avg"]
+    layers = []
+    if "band" in ref:                       # 정상 범위 띠
+        b = pd.DataFrame({"x": [x0 - pad], "x2": [x1 + pad], "y": [ref["band"][0]], "y2": [ref["band"][1]]})
+        layers.append(alt.Chart(b).mark_rect(color="#12B886", opacity=0.10).encode(
+            x="x:T", x2="x2:T", y="y:Q", y2="y2:Q", tooltip=alt.value(ref.get("band_label"))))
+    elif good != 0:                         # 좋은 쪽 배경
+        b = pd.DataFrame({"x": [x0 - pad], "x2": [x1 + pad], "y": [avg], "y2": [hi if good > 0 else lo]})
+        layers.append(alt.Chart(b).mark_rect(color="#12B886", opacity=0.08).encode(
+            x="x:T", x2="x2:T", y="y:Q", y2="y2:Q"))
+    r = pd.DataFrame({"y": [avg], "t": [ref["label"]], "x": [x1 + pad]})
+    layers.append(alt.Chart(r).mark_rule(color="#495057", strokeDash=[5, 4], strokeWidth=1.6).encode(
+        y="y:Q", tooltip=alt.Tooltip("t:N", title="비교선")))
+    layers.append(alt.Chart(r).mark_text(align="right", dy=-7, fontSize=10, color="#495057", fontWeight="bold").encode(
+        x="x:T", y="y:Q", text="t:N"))
+    up, down = ("평균 이상 ▲", "평균 이하 ▼") if ref["kind"] == "평균" else ("기준 초과 ▲", "기준 미만 ▼")
+    for t, y, dy, is_up in ((up, hi, 10, True), (down, lo, -6, False)):
+        c = "#0CA678" if good != 0 and is_up == (good > 0) else "#ADB5BD"
+        one = pd.DataFrame({"x": [x0 - pad], "y": [y], "t": [t]})
+        layers.append(alt.Chart(one).mark_text(align="left", dy=dy, fontSize=10, fontWeight="bold", color=c).encode(
+            x="x:T", y="y:Q", text="t:N"))
+    return layers
+
+
+def _domain(values, ref: dict | None):
+    vals = [float(v) for v in values]
+    if ref:
+        vals.append(ref["avg"])
+        if "band" in ref:
+            vals += list(ref["band"])
+    lo, hi = min(vals), max(vals)
+    span = (hi - lo) or abs(hi) * 0.1 or 1
+    return lo - span * 0.18, hi + span * 0.22
+
+
 def inbody_compare(df: pd.DataFrame):
-    """골격근량 vs 체지방량 (kg) — 근육은 늘고 지방은 줄었는지 한눈에"""
-    d = df[["측정일", "골격근량(kg)", "체지방량(kg)"]].rename(columns={"측정일": "date"})
+    """골격근량 vs 체지방량 (kg) — 근육은 늘고 지방은 줄었는지 한눈에. 점선 = 같은 체중 20~30대 남성 평균"""
+    d = df[["측정일", "골격근량(kg)", "체지방량(kg)", "체중(kg)"]].rename(columns={"측정일": "date"})
     d["date"] = pd.to_datetime(d["date"])
-    long = d.melt("date", var_name="metric", value_name="kg")
+    long = d.drop(columns="체중(kg)").melt("date", var_name="metric", value_name="kg")
     long["metric"] = long["metric"].str.replace("(kg)", "", regex=False)
+    avg = pd.DataFrame({"date": d["date"], "골격근량 평균": (d["체중(kg)"] * D.INBODY_REF["골격근량(kg)"]["avg"]).round(1),
+                        "체지방량 평균": (d["체중(kg)"] * D.INBODY_REF["체지방량(kg)"]["avg"]).round(1)})
+    avg = avg.melt("date", var_name="metric", value_name="kg")
+    avg["src"] = avg["metric"].str.replace(" 평균", "")
     scale = alt.Scale(domain=["골격근량", "체지방량"], range=["#12B886", "#F03E3E"])
-    base = alt.Chart(long).encode(
-        x=alt.X("date:T", title=None, axis=alt.Axis(format="%y.%m.%d", values=list(d["date"]))),
-        y=alt.Y("kg:Q", title="kg"), color=alt.Color("metric:N", title=None, scale=scale))
+    xax = alt.X("date:T", title=None, axis=alt.Axis(format="%y.%m.%d", values=list(d["date"])))
+    base = alt.Chart(long).encode(x=xax, y=alt.Y("kg:Q", title="kg"), color=alt.Color("metric:N", title=None, scale=scale))
     line = base.mark_line(strokeWidth=3, point=alt.OverlayMarkDef(size=70, filled=True)).encode(
         tooltip=[alt.Tooltip("date:T", title="측정일", format="%Y-%m-%d"), alt.Tooltip("metric:N", title="항목"),
                  alt.Tooltip("kg:Q", title="kg", format=".1f")])
     text = base.mark_text(dy=-14, fontWeight="bold", fontSize=12).encode(text=alt.Text("kg:Q", format=".1f"))
-    return _finish(alt.layer(line, text), 300)
+    ref = alt.Chart(avg).mark_line(strokeDash=[5, 4], strokeWidth=1.8, opacity=0.75).encode(
+        x=xax, y="kg:Q", color=alt.Color("src:N", scale=scale, legend=None), detail="metric:N",
+        tooltip=[alt.Tooltip("date:T", title="측정일", format="%Y-%m-%d"), alt.Tooltip("metric:N", title="비교선"),
+                 alt.Tooltip("kg:Q", title="kg", format=".1f")])
+    last = avg[avg["date"] == avg["date"].max()].assign(t=lambda x: x["metric"].str.replace(" 평균", "") + " 20~30대 평균")
+    ref_t = alt.Chart(last).mark_text(align="right", dy=-8, dx=-4, fontSize=10, fontWeight="bold").encode(
+        x="date:T", y="kg:Q", text="t:N", color=alt.Color("src:N", scale=scale, legend=None))
+    return _finish(alt.layer(ref, ref_t, line, text), 300)
 
 
 def inbody_metric(df: pd.DataFrame, col: str, color: str = PRIMARY):
-    """인바디 지표 1개의 측정일별 추이 (값 라벨 포함)"""
+    """인바디 지표 1개의 측정일별 추이 (값 라벨 포함). 기준이 있으면 20~30대 남성 평균/기준 점선도 표시"""
     d = df[["측정일", col]].rename(columns={"측정일": "date", col: "v"}).dropna()
     d["date"] = pd.to_datetime(d["date"])
+    ref = D.INBODY_REF.get(col)
+    lo, hi = _domain(d["v"], ref)
     base = alt.Chart(d).encode(
         x=alt.X("date:T", title=None, axis=alt.Axis(format="%m/%d", values=list(d["date"]))),
-        y=alt.Y("v:Q", title=None, scale=alt.Scale(zero=False, padding=12)))
+        y=alt.Y("v:Q", title=None, scale=alt.Scale(domain=[lo, hi], nice=False, zero=False)))
     line = base.mark_line(strokeWidth=2.5, color=color, point=alt.OverlayMarkDef(size=55, filled=True, color=color))
     text = base.mark_text(dy=-12, fontWeight="bold", fontSize=11, color="#374151").encode(text=alt.Text("v:Q", format="~g"))
     tip = base.mark_circle(size=200, opacity=0).encode(
         tooltip=[alt.Tooltip("date:T", title="측정일", format="%Y-%m-%d"), alt.Tooltip("v:Q", title=col)])
-    return _finish(alt.layer(line, text, tip), 190)
+    layers = _ref_layers(d, ref, D.INBODY_GOOD.get(col, 0), lo, hi) if ref and not ref.get("ratio") else []
+    return _finish(alt.layer(*layers, line, text, tip), 210 if layers else 190)
 
 
 def goal_path(milestones: pd.DataFrame, col: str, current: float | None, unit: str, pace: bool = False):

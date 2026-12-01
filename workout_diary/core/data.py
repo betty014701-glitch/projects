@@ -36,6 +36,61 @@ INBODY_COLS = ["측정일", "인바디점수", "체중(kg)", "골격근량(kg)",
 # 지표별 '좋아지는 방향' (+1: 높을수록 좋음, -1: 낮을수록 좋음, 0: 판단하지 않음)
 INBODY_GOOD = {"인바디점수": 1, "체중(kg)": 0, "골격근량(kg)": 1, "체지방량(kg)": -1, "체지방률(%)": -1, "BMI": 0,
                "기초대사량(kcal)": 1, "복부지방률": -1, "내장지방레벨": -1, "체수분(L)": 1, "단백질(kg)": 1, "무기질(kg)": 1}
+# 20~30대 남성 평균·기준선 (인바디 차트의 점선)
+#   avg: 선 값, kind: "평균"/"기준", label: 선 이름, band: 정상 범위(선택)
+#   ratio=True면 '체중 × 비율'로 측정일마다 계산 (같은 체중의 평균 남성과 비교)
+INBODY_REF = {
+    "인바디점수": {"avg": 70, "kind": "평균", "label": "성인 평균 70점", "src": "InBody India 블로그"},
+    "체지방률(%)": {"avg": 22.9, "kind": "평균", "label": "20~30대 남성 평균 22.9%", "band": (10, 20),
+                  "band_label": "건강 범위 10~20%", "src": "Korean J Intern Med 2015 · GQ Korea"},
+    "BMI": {"avg": 24.9, "kind": "평균", "label": "20~30대 남성 평균 24.9", "band": (18.5, 24.9),
+            "band_label": "정상 18.5~24.9", "src": "Korean J Intern Med 2015 · WHO"},
+    "내장지방레벨": {"avg": 10, "kind": "기준", "label": "인바디 권장 10 미만", "src": "InBody Australia"},
+    "복부지방률": {"avg": 0.90, "kind": "기준", "label": "남성 복부비만 0.90", "band": (0.80, 0.90),
+                "band_label": "남성 표준 0.80~0.90", "src": "백록담한의원 칼럼"},
+    "골격근량(kg)": {"avg": 0.4353, "ratio": True, "kind": "평균", "label": "같은 체중 20~30대 평균(체중의 43.5%)",
+                  "src": "Korean J Intern Med 2015"},
+    "체지방량(kg)": {"avg": 0.229, "ratio": True, "kind": "평균", "label": "같은 체중 20~30대 평균(체중의 22.9%)",
+                  "src": "Korean J Intern Med 2015"},
+}
+INBODY_REF_SRC = {
+    "Korean J Intern Med 2015": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4855102/",
+    "GQ Korea": "https://www.gqkorea.co.kr/?p=364797",
+    "WHO": "https://kjss.sports.re.kr/assets/pdf/1090/journal-37-2-156.pdf",
+    "InBody India 블로그": "https://www.inbody.in/blog/?p=3884",
+    "InBody Australia": "https://au.inbody.com/?p=7688",
+    "백록담한의원 칼럼": "https://www.baekrokdam.com/en/blog/인바디-내장지방-복부지방률",
+}
+
+
+def inbody_ref_value(name: str, row) -> float | None:
+    """측정 1회(row)에 대한 평균/기준값"""
+    r = INBODY_REF.get(name)
+    if not r:
+        return None
+    return round(r["avg"] * row["체중(kg)"], 1) if r.get("ratio") else r["avg"]
+
+
+def inbody_vs_ref(ib: pd.DataFrame) -> pd.DataFrame:
+    """최근 측정값 vs 20~30대 남성 평균·기준 비교표"""
+    last = ib.iloc[-1]
+    rows = []
+    for name, r in INBODY_REF.items():
+        ref, v = inbody_ref_value(name, last), last[name]
+        good, diff = INBODY_GOOD.get(name, 0), v - inbody_ref_value(name, last)
+        if "band" in r and good == 0:
+            verdict = "정상 범위" if r["band"][0] <= v <= r["band"][1] else "범위 밖"
+        elif r["kind"] == "기준":
+            verdict = "기준 통과 ✅" if v < ref else "기준 초과 ⚠️"
+        else:
+            better = diff * good > 0
+            verdict = ("평균 이상 ✅" if good > 0 else "평균보다 적음 ✅") if better else \
+                      ("평균 이하" if good > 0 else "평균보다 많음")
+        rows.append({"항목": name, "내 수치": v, "비교선": ref, "구분": r["kind"], "차이": round(diff, 2),
+                     "판정": verdict, "출처": r["src"]})
+    return pd.DataFrame(rows)
+
+
 PARTS = ["가슴", "등", "하체", "어깨", "팔", "기타"]
 PART_COLORS = {
     "가슴": "#4C6EF5", "등": "#12B886", "하체": "#F03E3E",
