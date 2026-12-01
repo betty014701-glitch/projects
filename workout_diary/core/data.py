@@ -2,7 +2,8 @@
 
 - workout_log.csv : 날짜, 운동명, 세트, 횟수, 무게(kg), 메모
 - exercises.csv   : 운동명, 부위, 구분, 장비   (운동명으로 기록과 연결)
-- settings.json   : weekly_goal, targets
+- running_log.csv : 날짜, 거리(km), 시간(분:초), 메모   (러닝 기록, 근력 기록과 별도 관리)
+- settings.json   : weekly_goal, targets, run_weekly_km
 """
 from __future__ import annotations
 
@@ -19,16 +20,19 @@ DATA_DIR = BASE_DIR / "data"
 LOG_FILE = DATA_DIR / "workout_log.csv"
 EX_FILE = DATA_DIR / "exercises.csv"
 SETTINGS_FILE = DATA_DIR / "settings.json"
+RUN_FILE = DATA_DIR / "running_log.csv"
 
 LOG_COLS = ["날짜", "운동명", "세트", "횟수", "무게(kg)", "메모"]
 EX_COLS = ["운동명", "부위", "구분", "장비"]
+RUN_COLS = ["날짜", "거리(km)", "시간", "메모"]
 PARTS = ["가슴", "등", "하체", "어깨", "팔", "기타"]
 PART_COLORS = {
     "가슴": "#4C6EF5", "등": "#12B886", "하체": "#F03E3E",
     "어깨": "#F59F00", "팔": "#7950F2", "기타": "#868E96",
 }
 WEEKDAYS = ["월", "화", "수", "목", "금", "토", "일"]
-DEFAULT_SETTINGS = {"weekly_goal": 4, "targets": {}}
+DEFAULT_SETTINGS = {"weekly_goal": 4, "targets": {}, "run_weekly_km": 10.0}
+RUN_COLOR = "#F76707"
 
 
 # =====================================================================
@@ -116,6 +120,109 @@ def load_settings() -> dict:
 def save_settings(settings: dict) -> None:
     DATA_DIR.mkdir(exist_ok=True)
     SETTINGS_FILE.write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+# =====================================================================
+# 러닝 기록 (거리·시간 → 페이스·속도 계산)
+# =====================================================================
+def parse_time(text) -> float:
+    """'27:45' 또는 '1:02:10' → 초. 잘못된 값은 NaN"""
+    try:
+        parts = [float(p) for p in str(text).strip().split(":")]
+    except ValueError:
+        return float("nan")
+    if not parts or len(parts) > 3 or any(p < 0 for p in parts):
+        return float("nan")
+    sec = 0.0
+    for p in parts:
+        sec = sec * 60 + p
+    return sec
+
+
+def fmt_duration(sec: float) -> str:
+    """초 → 'mm:ss' (1시간 이상이면 'h:mm:ss')"""
+    if sec is None or pd.isna(sec):
+        return "-"
+    sec = int(round(sec))
+    h, m, s = sec // 3600, sec % 3600 // 60, sec % 60
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def fmt_pace(sec_per_km: float) -> str:
+    """초/km → 5'12\" 형식"""
+    if sec_per_km is None or pd.isna(sec_per_km):
+        return "-"
+    sec = int(round(sec_per_km))
+    return f"{sec // 60}'{sec % 60:02d}\""
+
+
+def load_raw_run() -> pd.DataFrame:
+    return _read_csv(str(RUN_FILE), _mtime(RUN_FILE), tuple(RUN_COLS)).copy()
+
+
+def load_run() -> pd.DataFrame:
+    """러닝 기록 + 파생 지표(초, 페이스, 속도)"""
+    return enrich_run(load_raw_run())
+
+
+def enrich_run(raw: pd.DataFrame) -> pd.DataFrame:
+    extra = ["초", "페이스초", "페이스", "속도"]
+    if raw.empty:
+        return pd.DataFrame(columns=RUN_COLS + extra)
+    df = raw.copy()
+    df["날짜"] = pd.to_datetime(df["날짜"]).dt.date
+    df["메모"] = df["메모"].fillna("").astype(str)
+    df["거리(km)"] = pd.to_numeric(df["거리(km)"], errors="coerce").fillna(0.0).astype(float)
+    df["시간"] = df["시간"].fillna("").astype(str)
+    df["초"] = df["시간"].map(parse_time)
+    ok = (df["거리(km)"] > 0) & (df["초"] > 0)
+    df["페이스초"] = np.where(ok, df["초"] / df["거리(km)"].where(ok, 1), np.nan)
+    df["페이스"] = df["페이스초"].map(fmt_pace)
+    df["속도"] = np.where(ok, np.round(df["거리(km)"] / (df["초"].where(ok, 1) / 3600), 1), np.nan)
+    return df
+
+
+def save_run(df: pd.DataFrame) -> None:
+    DATA_DIR.mkdir(exist_ok=True)
+    out = df[RUN_COLS].copy()
+    out["날짜"] = pd.to_datetime(out["날짜"]).dt.strftime("%Y-%m-%d")
+    out["메모"] = out["메모"].fillna("")
+    out = out.sort_values("날짜", kind="stable")
+    out.to_csv(RUN_FILE, index=False, encoding="utf-8-sig")
+
+
+def append_run(record: dict) -> None:
+    raw = load_raw_run()
+    save_run(pd.concat([raw, pd.DataFrame([record])], ignore_index=True))
+
+
+def run_weekly(run: pd.DataFrame) -> pd.DataFrame:
+    """주(월요일 시작)별 러닝 횟수·거리·평균 페이스. 안 뛴 주도 0으로 채운다."""
+    cols = ["주차", "횟수", "거리", "평균페이스초"]
+    if run.empty:
+        return pd.DataFrame(columns=cols)
+    d = run.dropna(subset=["페이스초"]).copy()
+    if d.empty:
+        return pd.DataFrame(columns=cols)
+    d["주차"] = d["날짜"].map(week_start)
+    w = d.groupby("주차").agg(횟수=("날짜", "count"), 거리=("거리(km)", "sum"), 초=("초", "sum"))
+    w["평균페이스초"] = w["초"] / w["거리"]
+    weeks = pd.date_range(min(w.index), week_start(date.today()), freq="7D").date
+    w = w.reindex(weeks).rename_axis("주차").reset_index()
+    w[["횟수", "거리"]] = w[["횟수", "거리"]].fillna(0)
+    return w[cols]
+
+
+def run_bests(run: pd.DataFrame) -> pd.DataFrame:
+    """거리별 최고 기록(가장 빠른 페이스)"""
+    d = run.dropna(subset=["페이스초"])
+    if d.empty:
+        return pd.DataFrame(columns=["거리(km)", "최고 기록", "페이스", "달성일", "횟수"])
+    idx = d.groupby("거리(km)")["페이스초"].idxmin()
+    best = d.loc[idx, ["거리(km)", "초", "페이스", "날짜"]].copy()
+    best["최고 기록"] = best["초"].map(fmt_duration)
+    best["횟수"] = best["거리(km)"].map(d.groupby("거리(km)").size())
+    return best.rename(columns={"날짜": "달성일"})[["거리(km)", "최고 기록", "페이스", "달성일", "횟수"]]
 
 
 # =====================================================================

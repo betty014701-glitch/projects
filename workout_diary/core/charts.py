@@ -4,7 +4,7 @@ from __future__ import annotations
 import altair as alt
 import pandas as pd
 
-from .data import PART_COLORS, PARTS, WEEKDAYS
+from .data import PART_COLORS, PARTS, RUN_COLOR, WEEKDAYS
 
 FONT = "Pretendard, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif"
 PRIMARY = "#4C6EF5"
@@ -178,3 +178,51 @@ def part_weekday_heatmap(df: pd.DataFrame):
     text = base.mark_text(fontSize=12, fontWeight="bold").encode(
         text="n:Q", color=alt.condition("datum.n >= 4", alt.value("white"), alt.value("#374151")))
     return _finish(alt.layer(rect, text), 280)
+
+
+# =====================================================================
+# 러닝 차트
+# =====================================================================
+PACE_LABEL = "floor(datum.value / 60) + \"'\" + (datum.value % 60 < 10 ? '0' : '') + floor(datum.value % 60) + '\"'"
+DIST_SCALE = alt.Scale(domain=["3km", "5km", "기타"], range=[RUN_COLOR, "#7950F2", "#868E96"])
+
+
+def run_pace_line(run: pd.DataFrame):
+    """거리별 페이스 추이 (위로 갈수록 빠름)"""
+    d = run.dropna(subset=["페이스초"]).copy()
+    d["date"] = pd.to_datetime(d["날짜"])
+    d["dist"] = d["거리(km)"].map(lambda k: f"{k:g}km" if k in (3, 5) else "기타")
+    d = d.rename(columns={"페이스초": "pace", "페이스": "pace_txt", "시간": "time", "거리(km)": "km"})
+    d = d.sort_values("date")
+    d["trend"] = d.groupby("dist")["pace"].transform(lambda x: x.rolling(5, min_periods=1, center=True).mean())
+    base = alt.Chart(d).encode(
+        x=alt.X("date:T", title=None, axis=alt.Axis(format="%m/%d")),
+        y=alt.Y("pace:Q", title="페이스 (분/km)", scale=alt.Scale(zero=False, reverse=True),
+                axis=alt.Axis(labelExpr=PACE_LABEL, tickCount=6)),
+        color=alt.Color("dist:N", title=None, scale=DIST_SCALE),
+    )
+    points = base.mark_circle(size=42, opacity=0.55).encode(
+        tooltip=[alt.Tooltip("date:T", title="날짜", format="%Y-%m-%d"), alt.Tooltip("km:Q", title="거리(km)"),
+                 alt.Tooltip("time:N", title="시간"), alt.Tooltip("pace_txt:N", title="페이스")])
+    trend = base.mark_line(strokeWidth=3, interpolate="monotone").encode(y="trend:Q")  # 최근 5회 이동평균
+    return _finish(alt.layer(points, trend), 320)
+
+
+def run_weekly_bar(weekly: pd.DataFrame, goal_km: float | None = None):
+    """주별 러닝 거리 (+ 주간 목표선)"""
+    d = weekly.rename(columns={"주차": "week", "거리": "km", "횟수": "runs"}).copy()
+    d["label"] = pd.to_datetime(d["week"]).dt.strftime("%m/%d")
+    order = list(d["label"])
+    bars = alt.Chart(d).mark_bar(cornerRadiusTopLeft=5, cornerRadiusTopRight=5, color=RUN_COLOR).encode(
+        x=alt.X("label:O", sort=order, title="주 시작일", axis=alt.Axis(labelAngle=0)),
+        y=alt.Y("km:Q", title="주간 거리 (km)"),
+        tooltip=[alt.Tooltip("label:N", title="주 시작일"), alt.Tooltip("km:Q", title="거리(km)", format=".1f"),
+                 alt.Tooltip("runs:Q", title="러닝 횟수")],
+    )
+    layers = [bars]
+    if goal_km:
+        layers.append(alt.Chart(pd.DataFrame({"y": [goal_km]})).mark_rule(
+            color="#F03E3E", strokeDash=[6, 4], size=2).encode(y="y:Q"))
+        layers.append(alt.Chart(pd.DataFrame({"y": [goal_km], "t": [f"목표 {goal_km:g}km"]})).mark_text(
+            align="left", dx=4, dy=-8, color="#F03E3E", fontWeight="bold").encode(y="y:Q", text="t:N", x=alt.value(0)))
+    return _finish(alt.layer(*layers), 290)
