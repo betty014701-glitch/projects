@@ -23,7 +23,12 @@ from core import style as S
 st.set_page_config(page_title="FitLog · 나의 운동일지", page_icon="💪", layout="wide")
 S.apply_style()
 
-PERIODS = {"최근 4주": 4, "최근 8주": 8, "최근 12주": 12, "전체 기간": None}
+PERIODS = {"최근 1주": "7일", "최근 4주": 4, "최근 8주": 8, "최근 12주": 12, "전체 기간": None}
+
+
+def by_period(df: pd.DataFrame, key) -> pd.DataFrame:
+    """분석 기간 필터: '7일'이면 오늘 포함 최근 7일, 숫자면 최근 N주(월요일 기준)"""
+    return D.filter_days(df, 7) if key == "7일" else D.filter_period(df, key)
 
 
 def show_chart(chart) -> None:
@@ -267,19 +272,21 @@ def page_manage():
 # 4. 통계 분석
 # =====================================================================
 def page_analysis():
-    S.hero("통계 분석", "부위 밸런스, 주간 추이, 운동별 성장, 운동 패턴을 데이터로 분석합니다.")
+    S.hero("통계 분석", "부위 밸런스, 1주 리포트·주간 추이, 운동별 성장, 운동 패턴을 데이터로 분석합니다.")
     df_all, settings = D.load_log(), D.load_settings()
     if df_all.empty:
         return empty_state()
     goal, targets = int(settings["weekly_goal"]), settings.get("targets", {})
 
     label = st.segmented_control("분석 기간", list(PERIODS), default="최근 12주") or "최근 12주"
-    df = D.filter_period(df_all, PERIODS[label])
+    df = by_period(df_all, PERIODS[label])
     if df.empty:
         st.warning("선택한 기간에 기록이 없어요.")
         return
 
-    t1, t2, t3, t4, t5 = st.tabs(["⚖️ 부위 밸런스", "📈 주간 추이", "🚀 운동별 성장", "📅 운동 패턴", "🏆 PR 기록"])
+    one_week = PERIODS[label] == "7일"
+    t1, t2, t3, t4, t5 = st.tabs(["⚖️ 부위 밸런스", "🗓️ 1주 리포트" if one_week else "📈 주간 추이",
+                                  "🚀 운동별 성장", "📅 운동 패턴", "🏆 PR 기록"])
 
     with t1:
         c1, c2 = st.columns(2, gap="large")
@@ -299,29 +306,16 @@ def page_analysis():
         ])
 
     with t2:
-        weekly = D.weekly_summary(df_all)
-        if PERIODS[label]:
-            weekly = weekly.tail(PERIODS[label])
-        c1, c2 = st.columns(2, gap="large")
-        with c1:
-            S.section("주별 운동일수", f"목표 주 {goal}일")
-            show_chart(C.weekly_days_bar(weekly, goal))
-        with c2:
-            S.section("주별 총 볼륨")
-            show_chart(C.weekly_volume_area(weekly))
-        met = int((weekly["운동일수"] >= goal).sum())
-        S.insight_list([
-            ("📊", f"평균 주 <b>{weekly['운동일수'].mean():.1f}일</b> 운동했고, "
-                  f"{len(weekly)}주 중 <b>{met}주</b>({met / len(weekly) * 100:.0f}%) 목표를 달성했어요."),
-            ("🔥", f"볼륨이 가장 높았던 주는 <b>{weekly.loc[weekly['볼륨'].idxmax(), '주차']:%m월 %d일}</b> 주 "
-                  f"(<b>{weekly['볼륨'].max():,.0f}kg</b>)예요."),
-        ])
+        if one_week:
+            week_report(df_all, df, goal)
+        else:
+            weekly_trend(df_all, goal, PERIODS[label])
 
     with t3:
         counts = df_all.groupby("운동명")["날짜"].nunique().sort_values(ascending=False)
         c1, c2 = st.columns([1, 2])
         name = c1.selectbox("운동 선택", counts.index, format_func=lambda n: f"{n} ({counts[n]}회)")
-        sessions = D.session_max(D.filter_period(df_all[df_all["운동명"] == name], PERIODS[label])).sort_values("날짜")
+        sessions = D.session_max(by_period(df_all[df_all["운동명"] == name], PERIODS[label])).sort_values("날짜")
         if sessions.empty:
             st.info("선택한 기간에 이 운동 기록이 없어요.")
         else:
@@ -371,6 +365,81 @@ def page_analysis():
                 "목표무게": st.column_config.NumberColumn("목표", format="%.1f kg"),
                 "달성률": st.column_config.ProgressColumn("목표 달성률", format="%.0f%%", min_value=0, max_value=100),
             })
+
+
+def week_report(df_all: pd.DataFrame, df: pd.DataFrame, goal: int) -> None:
+    """최근 1주(오늘 포함 7일) 리포트: 일별 운동·휴식·러닝, 직전 7일과 비교"""
+    run_all = D.load_run()
+    run = D.filter_days(run_all, 7)
+    frame = D.daily_frame(df, run, 7)
+    prev = D.filter_days(df_all, 7, date.today() - timedelta(days=7))
+    prev_run = D.filter_days(run_all, 7, date.today() - timedelta(days=7))
+    days, prev_days = df["날짜"].nunique(), prev["날짜"].nunique()
+    vol, prev_vol = df["볼륨"].sum(), prev["볼륨"].sum()
+    km, prev_km = run["거리(km)"].sum() if not run.empty else 0.0, prev_run["거리(km)"].sum() if not prev_run.empty else 0.0
+
+    start = date.today() - timedelta(days=6)
+    S.section("🗓️ 최근 1주 리포트", f"{start:%m/%d} ~ {date.today():%m/%d} · 직전 7일과 비교")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("운동한 날", f"{days} / 7일", f"{days - prev_days:+d}일")
+    m2.metric("총 볼륨", f"{vol:,.0f} kg", f"{(vol - prev_vol) / prev_vol * 100:+.0f}%" if prev_vol else None)
+    m3.metric("총 세트", f"{int(df['세트'].sum())}세트", f"{int(df['세트'].sum() - prev['세트'].sum()):+d}세트")
+    m4.metric("러닝", f"{len(run)}회 · {km:g} km", f"{km - prev_km:+.1f} km")
+
+    c1, c2 = st.columns([1.5, 1], gap="large")
+    with c1:
+        S.section("일별 볼륨", "막대 색 = 부위 · 쉰 날은 '휴식'")
+        show_chart(C.daily_part_bar(df, frame))
+    with c2:
+        S.section("일별 기록")
+        st.dataframe(frame[["표시", "부위", "운동 수", "세트", "볼륨", "러닝(km)"]], hide_index=True, width="stretch",
+                     column_config={"표시": st.column_config.TextColumn("날짜"),
+                                    "볼륨": st.column_config.NumberColumn(format="%.0f kg"),
+                                    "러닝(km)": st.column_config.NumberColumn("러닝", format="%.2f km")})
+
+    done = [p for p in D.PARTS if p in set(df["부위"])]
+    missing = [p for p in ["가슴", "등", "어깨", "팔", "하체"] if p not in done]
+    rest = frame.loc[(frame["볼륨"] == 0) & (frame["날짜"] != date.today()), "표시"].tolist()
+    items = [("💪", f"최근 7일 동안 <b>{days}일</b> 운동했고, 다룬 부위는 <b>{' · '.join(done) or '없음'}</b>이에요.")]
+    if missing:
+        items.append(("⚠️", f"아직 <b>{' · '.join(missing)}</b> 운동을 하지 않았어요. 5분할을 채우려면 남은 부위를 챙겨 보세요."))
+    else:
+        items.append(("✅", "5부위(가슴·등·어깨·팔·하체)를 <b>모두</b> 운동했어요."))
+    if rest:
+        items.append(("😴", f"근력 운동을 쉰 날: <b>{', '.join(rest)}</b>"))
+    if vol > 0:
+        top = frame.loc[frame["볼륨"].idxmax()]
+        items.append(("🔥", f"볼륨이 가장 높았던 날은 <b>{top['표시']}</b> ({top['부위']}, <b>{top['볼륨']:,.0f}kg</b>)이에요."))
+    if not run.empty:
+        pace = run["초"].sum() / run["거리(km)"].sum()
+        items.append(("🏃", f"러닝은 <b>{len(run)}회 · {km:g}km</b>, 평균 페이스 <b>{D.fmt_pace(pace)}</b>예요."))
+    ev = D.pr_events(df_all)
+    ev = ev[ev["날짜"] >= start]
+    if not ev.empty:
+        items.append(("🏆", f"이번 1주 동안 PR을 <b>{len(ev)}번</b> 갱신했어요: "
+                            + ", ".join(f"{r['운동명']} {r['신기록']}" for _, r in ev.head(3).iterrows())))
+    S.insight_list(items)
+
+
+def weekly_trend(df_all: pd.DataFrame, goal: int, weeks) -> None:
+    """주별 운동일수·볼륨 추이 (4주 이상 기간)"""
+    weekly = D.weekly_summary(df_all)
+    if weeks:
+        weekly = weekly.tail(weeks)
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
+        S.section("주별 운동일수", f"목표 주 {goal}일")
+        show_chart(C.weekly_days_bar(weekly, goal))
+    with c2:
+        S.section("주별 총 볼륨")
+        show_chart(C.weekly_volume_area(weekly))
+    met = int((weekly["운동일수"] >= goal).sum())
+    S.insight_list([
+        ("📊", f"평균 주 <b>{weekly['운동일수'].mean():.1f}일</b> 운동했고, "
+              f"{len(weekly)}주 중 <b>{met}주</b>({met / len(weekly) * 100:.0f}%) 목표를 달성했어요."),
+        ("🔥", f"볼륨이 가장 높았던 주는 <b>{weekly.loc[weekly['볼륨'].idxmax(), '주차']:%m월 %d일}</b> 주 "
+              f"(<b>{weekly['볼륨'].max():,.0f}kg</b>)예요."),
+    ])
 
 
 # =====================================================================
