@@ -87,5 +87,15 @@ def info_card(label: str, value: str, hint: str = "") -> None:
     )
 
 
+def note_metric(container, label: str, value: str, note: str | None = None, help: str | None = None) -> None:
+    """변화량이 아니라 '참고 문구'(기준일, 목표 등)를 아래에 붙이는 KPI 카드.
+    st.metric의 delta 자리를 쓰면 ↑ 화살표가 붙어 '증가'처럼 보이므로 화살표를 끈다.
+    (delta_arrow는 Streamlit 최신 버전에만 있어서, 없는 버전에서는 화살표만 남기고 그대로 표시)"""
+    try:
+        container.metric(label, value, note, delta_color="off", delta_arrow="off", help=help)
+    except TypeError:
+        container.metric(label, value, note, delta_color="off", help=help)
+
+
 def chip(text: str, color: str) -> str:
     return f'<span class="chip" style="background:{color}">{escape(text)}</span>'

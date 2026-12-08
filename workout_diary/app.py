@@ -6,7 +6,8 @@
 
 구성
     app.py          화면(페이지) 구성
-    core/data.py    데이터 입출력 · 지표 계산 · 분석
+    core/storage.py 저장소 선택 (구글 시트 / 로컬 CSV)
+    core/data.py    데이터 정리 · 지표 계산 · 분석
     core/charts.py  Altair 차트
     core/style.py   디자인(CSS) · UI 컴포넌트
     data/           운동 기록, 러닝 기록, 인바디 측정, 운동 마스터, 설정 파일
@@ -67,7 +68,7 @@ def page_dashboard():
               f"{int(this_w['운동일수']) - days_same['날짜'].nunique():+d}일 (지난주 같은 요일까지 대비)")
     c2.metric("이번 주 볼륨", f"{this_w['볼륨']:,.0f} kg", vol_delta)
     c3.metric("연속 목표 달성", f"{streak}주", help=f"주 {goal}일 이상 운동한 주가 연속된 횟수")
-    c4.metric("누적 운동일", f"{df['날짜'].nunique()}일", f"{df['날짜'].min():%Y.%m.%d}부터", delta_color="off")
+    S.note_metric(c4, "누적 운동일", f"{df['날짜'].nunique()}일", f"{df['날짜'].min():%Y.%m.%d}부터")
 
     rate = min(1.0, this_w["운동일수"] / goal)
     st.progress(rate, text=f"이번 주 목표 달성률 {rate * 100:.0f}%")
@@ -135,7 +136,7 @@ def page_record():
             c3, c4, c5 = st.columns(3)
             sets = c3.number_input("세트", 1, 20, 1, help="피라미드·상승 세트는 세트마다 1세트씩 따로 기록하세요")
             reps = c4.number_input("횟수", 1, 100, 12)
-            weight = c5.number_input("무게 (kg)", 0.0, 500.0, 0.0 if bw_mode else 40.0, step=2.5,
+            weight = c5.number_input("무게 (kg)", 0.0, 500.0, 0.0 if bw_mode else 40.0, step=2.5, format="%.1f",
                                      help="맨몸 운동은 0으로 두세요 (횟수로 성장을 추적해요)")
             memo = st.text_input("메모 (선택)", placeholder="컨디션, 자세, 느낀 점 등")
             est = float(D.estimate_1rm([weight], [reps])[0])
@@ -281,7 +282,9 @@ def page_analysis():
     label = st.segmented_control("분석 기간", list(PERIODS), default="최근 12주") or "최근 12주"
     df = by_period(df_all, PERIODS[label])
     if df.empty:
-        st.warning("선택한 기간에 기록이 없어요.")
+        last = df_all["날짜"].max()
+        st.info(f"**{label}** 동안 운동 기록이 없어요. 마지막 운동은 **{last:%Y.%m.%d}**({(date.today() - last).days}일 전)이에요. "
+                "기간을 넓혀서 보거나, **기록 추가**에서 최근 운동을 입력해 보세요.", icon="🗓️")
         return
 
     one_week = PERIODS[label] == "7일"
@@ -313,8 +316,12 @@ def page_analysis():
 
     with t3:
         counts = df_all.groupby("운동명")["날짜"].nunique().sort_values(ascending=False)
+        names = list(counts.index)
+        # 처음 화면은 목표가 있는 대표 운동(벤치프레스)부터 보여 준다
+        first_pick = next((n for n in ["벤치프레스", *targets] if n in names), names[0])
         c1, c2 = st.columns([1, 2])
-        name = c1.selectbox("운동 선택", counts.index, format_func=lambda n: f"{n} ({counts[n]}회)")
+        name = c1.selectbox("운동 선택", names, index=names.index(first_pick),
+                            format_func=lambda n: f"{n} ({counts[n]}회)")
         sessions = D.session_max(by_period(df_all[df_all["운동명"] == name], PERIODS[label])).sort_values("날짜")
         if sessions.empty:
             st.info("선택한 기간에 이 운동 기록이 없어요.")
@@ -323,22 +330,22 @@ def page_analysis():
             target = targets.get(name)
             if bool(sessions["맨몸"].iloc[0]):
                 k1, k2, k3 = st.columns(3)
-                k1.metric("처음 최고 횟수", f"{first['최고횟수']}회", f"{first['날짜']:%m/%d}", delta_color="off")
+                S.note_metric(k1, "처음 최고 횟수", f"{first['최고횟수']}회", f"{first['날짜']:%m/%d}")
                 k2.metric("최근 최고 횟수", f"{last['최고횟수']}회", f"{last['최고횟수'] - first['최고횟수']:+d}회")
                 k3.metric("최고 기록", f"{sessions['최고횟수'].max()}회")
                 S.section("세트당 최고 횟수 추이", "맨몸 운동은 무게 대신 횟수로 성장을 봐요")
                 show_chart(C.reps_line(sessions))
             else:
                 k1, k2, k3, k4 = st.columns(4)
-                k1.metric("처음 무게", f"{first['최고무게']:g} kg", f"{first['날짜']:%m/%d}", delta_color="off")
+                S.note_metric(k1, "처음 무게", f"{first['최고무게']:g} kg", f"{first['날짜']:%m/%d}")
                 k2.metric("최근 무게", f"{last['최고무게']:g} kg", f"{last['최고무게'] - first['최고무게']:+g} kg")
                 k3.metric("최고 추정 1RM", f"{sessions['추정1RM'].max():.1f} kg",
                           f"{(last['추정1RM'] / first['추정1RM'] - 1) * 100:+.0f}%" if first["추정1RM"] else None)
                 if target:
-                    k4.metric("목표 달성률", f"{min(1, sessions['최고무게'].max() / target) * 100:.0f}%", f"목표 {target:g} kg",
-                              delta_color="off")
+                    S.note_metric(k4, "목표 달성률", f"{min(1, sessions['최고무게'].max() / target) * 100:.0f}%",
+                                  f"목표 {target:g} kg")
                 else:
-                    k4.metric("목표", "미설정", "설정 메뉴에서 지정", delta_color="off")
+                    S.note_metric(k4, "목표", "미설정", "목표 · 설정 메뉴에서 지정")
                 S.section("최고 무게 & 추정 1RM 추이", "추정 1RM = 무게 × (1 + 횟수 ÷ 30), Epley 공식")
                 show_chart(C.growth_line(sessions, target))
 
@@ -422,16 +429,21 @@ def week_report(df_all: pd.DataFrame, df: pd.DataFrame, goal: int) -> None:
 
 
 def weekly_trend(df_all: pd.DataFrame, goal: int, weeks) -> None:
-    """주별 운동일수·볼륨 추이 (4주 이상 기간)"""
+    """주별 운동일수·볼륨 추이 (4주 이상 기간). 아직 끝나지 않은 이번 주는 값이 작게 나와
+    그래프가 뚝 떨어져 보이므로 빼고, 다 끝난 주만 비교한다."""
     weekly = D.weekly_summary(df_all)
+    weekly = weekly[weekly["주차"] < D.week_start(date.today())]
     if weeks:
         weekly = weekly.tail(weeks)
+    if weekly.empty:
+        st.info("아직 끝난 주가 없어요. 한 주가 지나면 주간 추이를 보여드릴게요.", icon="🗓️")
+        return
     c1, c2 = st.columns(2, gap="large")
     with c1:
-        S.section("주별 운동일수", f"목표 주 {goal}일")
+        S.section("주별 운동일수", f"목표 주 {goal}일 · 진행 중인 이번 주 제외")
         show_chart(C.weekly_days_bar(weekly, goal))
     with c2:
-        S.section("주별 총 볼륨")
+        S.section("주별 총 볼륨", "진행 중인 이번 주 제외")
         show_chart(C.weekly_volume_area(weekly))
     met = int((weekly["운동일수"] >= goal).sum())
     S.insight_list([
@@ -498,8 +510,8 @@ def page_running():
     c1, c2, c3, c4 = st.columns(4)
     if not weekly.empty:
         w = weekly.iloc[-1]
-        c1.metric("이번 주 러닝", f"{int(w['횟수'])}회", f"누적 {len(run)}회", delta_color="off")
-        c2.metric("이번 주 거리", f"{w['거리']:g} km", f"목표 {goal_km:g} km" if goal_km else None, delta_color="off")
+        S.note_metric(c1, "이번 주 러닝", f"{int(w['횟수'])}회", f"누적 {len(run)}회")
+        S.note_metric(c2, "이번 주 거리", f"{w['거리']:g} km", f"목표 {goal_km:g} km" if goal_km else None)
     else:
         c1.metric("이번 주 러닝", "0회")
         c2.metric("이번 주 거리", "0 km")
@@ -508,8 +520,8 @@ def page_running():
         if b.empty:
             col.metric(f"{grp} 최고 기록", "-")
         else:
-            col.metric(f"{grp} 최고 기록", b.iloc[0]["최고 기록"],
-                       f"페이스 {b.iloc[0]['페이스']} · {b.iloc[0]['달성일']:%m/%d}", delta_color="off")
+            S.note_metric(col, f"{grp} 최고 기록", b.iloc[0]["최고 기록"],
+                          f"페이스 {b.iloc[0]['페이스']} · {b.iloc[0]['달성일']:%m/%d}")
     if goal_km and not weekly.empty:
         rate = min(1.0, float(weekly.iloc[-1]["거리"]) / goal_km)
         st.progress(rate, text=f"이번 주 러닝 목표 달성률 {rate * 100:.0f}%")
@@ -746,10 +758,11 @@ def page_goals():
         for col, (_, r) in zip(cols, status.iloc[i:i + 3].iterrows()):
             with col:
                 with st.container(border=True):
-                    st.metric(r["목표"], val(r, r["현재"]), f"목표 {val(r, r['목표값'])}", delta_color="off")
-                    st.progress(float(r["달성률"]), text=f"달성률 {r['달성률'] * 100:.0f}%")
+                    S.note_metric(st, r["목표"], val(r, r["현재"]), f"목표 {val(r, r['목표값'])}")
+                    st.progress(float(r["목표대비"]), text=f"목표 대비 현재 수준 {r['목표대비'] * 100:.0f}%")
                     left = f"{r['남은 양']:.0f}초" if r["종류"] == "run" else f"{r['남은 양']:g}{r['단위']}"
-                    st.caption(f"남은 양 **{left}** · 한 달에 약 **{step(r)}**")
+                    st.caption(f"출발점 대비 진행 **{r['달성률'] * 100:.0f}%** · 남은 양 **{left}** · "
+                               f"한 달에 약 **{step(r)}**")
 
     items = []
     for _, r in status.iterrows():
@@ -804,7 +817,7 @@ def page_settings():
         with st.container(border=True):
             goal = st.slider("일주일에 운동할 날 수", 1, 7, int(settings["weekly_goal"]))
             run_goal = st.number_input("주간 러닝 목표 거리 (km)", 0.0, 200.0,
-                                       float(settings.get("run_weekly_km") or 0), step=1.0)
+                                       float(settings.get("run_weekly_km") or 0), step=1.0, format="%.1f")
             S.section("🏋️ 운동별 목표 무게")
             tdf = pd.DataFrame(list(settings.get("targets", {}).items()), columns=["운동명", "목표 무게(kg)"])
             tdf = st.data_editor(tdf, num_rows="dynamic", hide_index=True, width="stretch", key="targets",

@@ -12,6 +12,12 @@ PRIMARY = "#4C6EF5"
 PART_SCALE = alt.Scale(domain=list(PART_COLORS), range=list(PART_COLORS.values()))
 
 
+def _part_scale(parts) -> alt.Scale:
+    """실제로 데이터에 있는 부위만 범례에 보이도록 (기록 없는 '기타'가 범례에 뜨지 않게)"""
+    present = [p for p in PARTS if p in set(parts)]
+    return alt.Scale(domain=present, range=[PART_COLORS[p] for p in present])
+
+
 def _finish(chart, height: int = 280):
     """모든 차트에 공통 스타일 적용"""
     return (chart.properties(height=height)
@@ -43,7 +49,7 @@ def part_donut(df: pd.DataFrame):
     d["share"] = d["sets"] / d["sets"].sum()
     arcs = alt.Chart(d).mark_arc(innerRadius=72, outerRadius=118, cornerRadius=4, padAngle=0.015).encode(
         theta=alt.Theta("sets:Q", stack=True),
-        color=alt.Color("part:N", scale=PART_SCALE, sort=PARTS, title=None),
+        color=alt.Color("part:N", scale=_part_scale(d["part"]), sort=PARTS, title=None),
         order=alt.Order("part:N", sort="ascending"),
         tooltip=[alt.Tooltip("part:N", title="부위"), alt.Tooltip("sets:Q", title="세트 수"),
                  alt.Tooltip("share:Q", title="비중", format=".0%")],
@@ -192,7 +198,7 @@ def daily_part_bar(df: pd.DataFrame, frame: pd.DataFrame):
     bars = alt.Chart(d).mark_bar(cornerRadiusTopLeft=5, cornerRadiusTopRight=5, size=34).encode(
         x=alt.X("day:O", sort=order, title=None, scale=alt.Scale(domain=order), axis=alt.Axis(labelAngle=0)),
         y=alt.Y("volume:Q", title="볼륨 (kg)", axis=alt.Axis(format="~s")),
-        color=alt.Color("part:N", scale=PART_SCALE, title=None),
+        color=alt.Color("part:N", scale=_part_scale(d["part"]), title=None),
         tooltip=[alt.Tooltip("day:N", title="날짜"), alt.Tooltip("part:N", title="부위"),
                  alt.Tooltip("volume:Q", title="볼륨(kg)", format=",.0f")],
     )
@@ -304,9 +310,10 @@ def goal_path(milestones: pd.DataFrame, col: str, current: float | None, unit: s
         x=alt.X("when:O", sort=order), y="v:Q", text="t:N")
     layers = [line, text]
     if current is not None and not pd.isna(current):
-        now = alt.Chart(pd.DataFrame({"when": [order[0]], "v": [current], "t": [f"현재 {current:g}"]}))
+        now_txt = f"{int(current) // 60}'{int(current) % 60:02d}\"" if pace else f"{current:g}{unit}"
+        now = alt.Chart(pd.DataFrame({"when": [order[0]], "v": [current], "t": [now_txt]}))
         layers.append(now.mark_point(size=180, filled=True, color="#F03E3E").encode(
-            x=alt.X("when:O", sort=order), y="v:Q", tooltip=[alt.Tooltip("v:Q", title="현재")]))
+            x=alt.X("when:O", sort=order), y="v:Q", tooltip=[alt.Tooltip("t:N", title="현재")]))
     return _finish(alt.layer(*layers), 200)
 
 

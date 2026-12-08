@@ -238,8 +238,14 @@ def goal_status(goals: dict, log: pd.DataFrame, inbody: pd.DataFrame, run: pd.Da
         span = target - base  # 페이스처럼 낮을수록 좋은 목표는 음수
         progress = 0.0 if pd.isna(current) or span == 0 else min(1.0, max(0.0, (current - base) / span))
         left = np.nan if pd.isna(current) else max(0.0, (target - current) * (1 if span >= 0 else -1))
+        # 목표 대비 현재 수준 (출발점과 무관): 95kg / 120kg = 79%. 페이스는 낮을수록 좋아 목표 ÷ 현재
+        if pd.isna(current) or current <= 0:
+            level = 0.0
+        else:
+            level = min(1.0, current / target if span >= 0 else target / current)
         rows.append({"목표": g["name"], "종류": g["kind"], "단위": g["unit"], "시작": base, "현재": current,
-                     "목표값": target, "달성률": progress, "남은 양": left, "월 필요량": left / months_left,
+                     "목표값": target, "달성률": progress, "목표대비": level, "남은 양": left,
+                     "월 필요량": left / months_left,
                      "기준일": when, "남은 개월": months_left})
     return pd.DataFrame(rows)
 
