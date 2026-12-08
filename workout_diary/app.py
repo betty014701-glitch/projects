@@ -54,6 +54,11 @@ def lock_kw() -> dict:
     return {} if can_edit() else {"disabled": True, "help": LOCK_HELP}
 
 
+def body_visible() -> bool:
+    """인바디(체중·체지방 등)는 개인 건강 정보라, 비밀번호가 설정돼 있으면 잠금을 푼 경우에만 보여 준다"""
+    return can_edit()
+
+
 def empty_state() -> None:
     st.info("아직 운동 기록이 없어요. 왼쪽 메뉴의 **기록 추가**에서 첫 운동을 기록해 보세요!", icon="📝")
 
@@ -257,7 +262,7 @@ def page_manage():
     tab_view, tab_edit = st.tabs(["📋 조회", "✏️ 수정 · 삭제"])
     with tab_view:
         st.dataframe(
-            view[["날짜", "부위", "운동명", "세트", "횟수", "무게(kg)", "볼륨", "추정1RM", "메모"]],
+            view[["날짜", "부위", "운동명", "세트", "횟수", "무게(kg)", "볼륨", "추정1RM", "출처", "메모"]],
             hide_index=True, width="stretch", height=460,
             column_config={
                 "날짜": st.column_config.DateColumn(format="YYYY-MM-DD"),
@@ -265,6 +270,8 @@ def page_manage():
                 "볼륨": st.column_config.ProgressColumn(format="%.0f kg", min_value=0,
                                                        max_value=float(df["볼륨"].max())),
                 "추정1RM": st.column_config.NumberColumn("추정 1RM", format="%.1f kg"),
+                "출처": st.column_config.TextColumn(help=f"재구성 = {D.RECON_UNTIL:%Y.%m.%d}까지 실제 루틴을 바탕으로 "
+                                                       "재구성한 기록(일부 무게 추정) · 실제 = 앱에 직접 입력한 기록"),
             })
         st.download_button("📥 검색 결과 CSV 다운로드",
                            view[D.LOG_COLS + ["부위", "볼륨", "추정1RM"]].to_csv(index=False).encode("utf-8-sig"),
@@ -372,9 +379,10 @@ def page_analysis():
                 fc = D.forecast_lift(df_all, name, target) if target else None
                 S.section("최고 무게 & 추정 1RM 추이", "추정 1RM = 무게 × (1 + 횟수 ÷ 30), Epley 공식"
                           + (" · 주황 점선 = 목표 도달 예측" if fc and fc["eta"] else ""))
-                show_chart(C.growth_line(sessions, target, fc))
+                show_chart(C.growth_line(sessions, target, fc, recon_until=D.RECON_UNTIL))
                 if fc:
                     st.caption(forecast_text(fc, unit="kg"))
+                backtest_section(df_all, name)
 
     with t4:
         c1, c2 = st.columns(2, gap="large")
@@ -662,6 +670,10 @@ def page_running():
 def page_inbody():
     S.hero("인바디", "체성분 측정 결과로 운동의 효과를 숫자로 확인해요. 근육은 늘고, 지방은 줄었는지 한눈에 볼 수 있어요.",
            eyebrow="MY BODY COMPOSITION")
+    if not body_visible():
+        st.info("🔒 인바디(체중·체지방 등)는 개인 건강 정보라 **잠금을 해제했을 때만** 보여요. "
+                "왼쪽 사이드바에서 비밀번호를 입력해 주세요.", icon="🔒")
+        return
     ib = D.load_inbody()
     if ib.empty:
         st.info("아직 인바디 기록이 없어요. 아래 **측정 기록 관리**에서 첫 측정 결과를 입력해 보세요.", icon="📏")
@@ -738,7 +750,9 @@ def page_inbody():
         links = " · ".join(f"[{k}]({u})" for k, u in D.INBODY_REF_SRC.items())
         st.caption("※ 평균선 출처: " + links + "  \n"
                    "골격근량·체지방량 평균은 한국 18~39세 남성 평균 비율(체중의 43.5%, 22.9%)에 내 체중을 곱한 값이에요. "
-                   "기초대사량·체수분·단백질·무기질은 키에 따라 표준이 달라 믿을 만한 연령 평균이 없어 선을 넣지 않았어요.")
+                   "기초대사량·체수분·단백질·무기질은 키에 따라 표준이 달라 믿을 만한 연령 평균이 없어 선을 넣지 않았어요.  \n"
+                   "BMI는 키와 몸무게만으로 계산해 근육과 지방을 구분하지 못해요. 근육량이 많으면 체지방이 적어도 "
+                   "'비만 전단계'로 나올 수 있어, 체지방률과 함께 봐야 해요.")
 
         if len(ib) >= 2:
             S.section("🏋️ 측정 구간별 운동량과 몸 변화", "이전 측정 다음날 ~ 이번 측정일 사이의 운동 기록")
@@ -752,8 +766,11 @@ def page_inbody():
                              "골격근량 변화": st.column_config.NumberColumn(format="%+.1f kg"),
                              "체지방량 변화": st.column_config.NumberColumn(format="%+.1f kg"),
                          })
+            notes = [f"※ 측정이 {len(ib)}회뿐이라 운동량과 몸 변화의 관계는 경향을 보는 참고용이에요. "
+                     "함께 변했다고 해서 운동이 원인이라고 단정할 수는 없어요(상관관계 ≠ 인과관계)."]
             if (per["비고"] != "").any():
-                st.caption("※ 앱의 운동 기록이 시작되기 전 기간은 운동량에 포함되지 않아요.")
+                notes.append("※ 앱의 운동 기록이 시작되기 전 기간은 운동량에 포함되지 않아요.")
+            st.caption("  \n".join(notes))
 
     with st.expander("✏️ 측정 기록 관리 (추가 · 수정 · 삭제)", expanded=ib.empty):
         st.caption("인바디 앱이나 결과지의 숫자를 그대로 입력하세요. 맨 아래 행에서 새 측정을 추가하고 **저장**을 누르세요.")
@@ -770,7 +787,34 @@ def page_inbody():
 # =====================================================================
 # 7. 연간 목표
 # =====================================================================
-def forecast_text(fc: dict, unit: str = "kg", deadline: date | None = None) -> str:
+def backtest_section(df_all: pd.DataFrame, name: str) -> None:
+    """예측 방법이 실제로 맞는지 검증: 최근 4주를 가리고 그 전 8주로 예측해 실제와 비교"""
+    bt = D.backtest_lift(df_all, name)
+    if not bt:
+        return
+    S.section("📏 예측 검증 (백테스트)",
+              f"최근 {bt['holdout']}주를 가리고, 그 전 {bt['weeks']}주({bt['train_from']:%m/%d}~{bt['train_to']:%m/%d}) "
+              "기록만으로 같은 방법으로 예측해 실제 기록과 비교")
+    m1, m2, m3 = st.columns(3)
+    m1.metric("평균 오차 (MAE)", f"±{bt['mae']:.1f} kg", help="예측이 실제 기록과 평균 몇 kg 차이 났는지")
+    m2.metric("평균 오차율 (MAPE)", f"{bt['mape']:.1f}%", help="실제 기록 대비 몇 % 빗나갔는지")
+    over = int((bt["table"]["오차"] > 0).sum())
+    S.note_metric(m3, "예측이 실제보다 높았던 주", f"{over} / {len(bt['table'])}주",
+                  "높을수록 예측이 낙관적" if over > len(bt["table"]) / 2 else None)
+    c1, c2 = st.columns([1.4, 1], gap="large")
+    with c1:
+        show_chart(C.backtest_chart(bt["table"]))
+    with c2:
+        st.dataframe(bt["table"], hide_index=True, width="stretch",
+                     column_config={"주차": st.column_config.DateColumn("주 시작일", format="MM/DD"),
+                                    "실제": st.column_config.NumberColumn("실제 1RM", format="%.1f kg"),
+                                    "예측": st.column_config.NumberColumn("예측 1RM", format="%.1f kg"),
+                                    "오차": st.column_config.NumberColumn("오차(예측-실제)", format="%+.1f kg")})
+    if (bt["table"]["출처"] == "재구성").any():
+        st.caption("※ 검증 구간에 재구성 데이터가 포함돼 있어요. 실제 기록이 쌓일수록 검증 결과의 신뢰도가 높아져요.")
+
+
+def forecast_text(fc: dict, unit: str = "kg", deadline: date | None = None, mae: float | None = None) -> str:
     """예측 결과를 한 문장으로"""
     if fc["reached"]:
         return f"🎉 이미 목표({fc['target']:g}{unit})에 도달했어요."
@@ -780,7 +824,13 @@ def forecast_text(fc: dict, unit: str = "kg", deadline: date | None = None) -> s
     when = f"**{fc['eta']:%Y년 %m월}** 도달 예상"
     if deadline:
         when += " ✅ 기한 안" if fc["eta"] <= deadline else f" ⚠️ 기한({deadline:%Y.%m}) 이후"
-    return f"📈 {trend}면 {when}. 무게가 무거울수록 오르는 속도는 느려지므로 실제로는 더 걸릴 수 있어요."
+    text = f"📈 {trend}면 {when}"
+    if mae is not None:
+        text += f" (백테스트 평균 오차 ±{mae:.1f}{unit})"
+    text += ". 무게가 무거울수록 오르는 속도는 느려지므로 실제로는 더 걸릴 수 있어요."
+    if fc.get("recon"):
+        text += " 예측에 쓴 기간에 재구성 데이터가 포함돼 있어 R²가 실제보다 높게 나올 수 있어요."
+    return text
 
 
 def page_goals():
@@ -810,16 +860,23 @@ def page_goals():
         for col, (_, r) in zip(cols, status.iloc[i:i + 3].iterrows()):
             with col:
                 with st.container(border=True):
+                    if r["종류"] == "inbody" and not body_visible():
+                        S.note_metric(st, r["목표"], "🔒 비공개", f"목표 {val(r, r['목표값'])}")
+                        st.caption("체성분은 개인 건강 정보라 잠금을 해제하면 보여요.")
+                        continue
                     S.note_metric(st, r["목표"], val(r, r["현재"]), f"목표 {val(r, r['목표값'])}")
                     st.progress(float(r["목표대비"]), text=f"목표 대비 현재 수준 {r['목표대비'] * 100:.0f}%")
                     left = f"{r['남은 양']:.0f}초" if r["종류"] == "run" else f"{r['남은 양']:g}{r['단위']}"
                     st.caption(f"출발점 대비 진행 **{r['달성률'] * 100:.0f}%** · 남은 양 **{left}** · "
                                f"한 달에 약 **{step(r)}**")
                     if r["종류"] == "exercise" and (fc := D.forecast_lift(log, keys[r["목표"]], r["목표값"])):
-                        st.caption(forecast_text(fc, deadline=date(int(year), 12, 31)))
+                        bt = D.backtest_lift(log, keys[r["목표"]])
+                        st.caption(forecast_text(fc, deadline=date(int(year), 12, 31), mae=bt["mae"] if bt else None))
 
     items = []
     for _, r in status.iterrows():
+        if r["종류"] == "inbody" and not body_visible():
+            continue
         pct = (r["목표값"] - r["시작"]) / r["시작"] * 100 if r["시작"] else 0
         items.append(("📌", f"<b>{r['목표']}</b> {val(r, r['시작'])} → {val(r, r['목표값'])} "
                             f"(<b>{pct:+.0f}%</b>) — 한 달에 약 <b>{step(r)}</b>하면 돼요."))
@@ -849,7 +906,8 @@ def page_goals():
             for c, name in zip(cs, names[i:i + 2]):
                 with c:
                     st.markdown(f"**{name}**")
-                    show_chart(C.goal_path(ms, name, cur.get(name), units.get(name, ""), pace=kinds.get(name) == "run"))
+                    now = None if kinds.get(name) == "inbody" and not body_visible() else cur.get(name)
+                    show_chart(C.goal_path(ms, name, now, units.get(name, ""), pace=kinds.get(name) == "run"))
         shown = ms.copy()
         for name in names:
             if kinds.get(name) == "run":
@@ -920,7 +978,7 @@ def sidebar() -> None:
                 f'<div class="side-stat">📁 기록 <b>{len(df):,}</b>건 · 운동 <b>{df["운동명"].nunique()}</b>종</div>'
                 f'<div class="side-stat">📆 {df["날짜"].min():%Y.%m.%d} ~ {df["날짜"].max():%Y.%m.%d}</div>',
                 unsafe_allow_html=True)
-        ib = D.load_inbody()
+        ib = D.load_inbody() if body_visible() else pd.DataFrame()
         if not ib.empty:
             st.markdown(f'<div class="side-stat">📏 인바디 <b>{len(ib)}</b>회 · 골격근량 <b>{ib.iloc[-1]["골격근량(kg)"]:g}</b>kg</div>',
                         unsafe_allow_html=True)
@@ -929,6 +987,14 @@ def sidebar() -> None:
             st.markdown(f'<div class="side-stat">🏃 러닝 <b>{len(run)}</b>회 · <b>{run["거리(km)"].sum():,.0f}</b>km</div>',
                         unsafe_allow_html=True)
         st.caption(D.storage.label())
+        with st.expander("📌 데이터 출처"):
+            st.markdown(
+                f"- **근력 기록**: {D.RECON_UNTIL:%Y.%m.%d}까지는 실제 5분할 루틴(종목·세트·횟수, 벤치·스쿼트 1RM 변화)을 "
+                "바탕으로 **재구성**한 데이터예요. 그 외 종목의 무게와 쉬는 요일은 추정값이에요. "
+                f"{D.RECON_UNTIL + timedelta(days=1):%m.%d}부터는 앱에 직접 입력한 **실제** 기록이에요.\n"
+                "- **러닝**: 러닝 앱 기록을 옮긴 실제 기록 (일부 회차 시간은 월 합계에 맞춰 나눈 값)\n"
+                "- **인바디**: 인바디 앱 측정값 그대로\n\n"
+                "기록 관리 표의 **출처** 열과 운동별 성장 차트의 회색 구간으로 구분해 볼 수 있어요.")
         edit_lock()
 
 

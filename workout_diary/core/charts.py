@@ -106,8 +106,9 @@ def weekly_volume_area(weekly: pd.DataFrame):
     return _finish(alt.layer(area, points), 290)
 
 
-def growth_line(sessions: pd.DataFrame, target: float | None = None, forecast: dict | None = None):
-    """운동별 최고 무게 & 추정 1RM 추이 (+ 목표선, 목표 도달 예측 점선)"""
+def growth_line(sessions: pd.DataFrame, target: float | None = None, forecast: dict | None = None,
+                recon_until=None):
+    """운동별 최고 무게 & 추정 1RM 추이 (+ 목표선, 목표 도달 예측 점선, 재구성 데이터 구간 회색 배경)"""
     d = sessions[["날짜", "최고무게", "추정1RM"]].rename(columns={"날짜": "date", "최고무게": "최고 무게", "추정1RM": "추정 1RM"})
     d["date"] = pd.to_datetime(d["date"])
     long = d.melt("date", var_name="metric", value_name="kg")
@@ -122,7 +123,15 @@ def growth_line(sessions: pd.DataFrame, target: float | None = None, forecast: d
         tooltip=[alt.Tooltip("date:T", title="날짜", format="%Y-%m-%d"),
                  alt.Tooltip("metric:N", title="지표"), alt.Tooltip("kg:Q", title="kg", format=".1f")],
     )
-    layers = [lines]
+    layers = []
+    if recon_until is not None and d["date"].min() <= pd.Timestamp(recon_until):
+        band = pd.DataFrame({"x": [d["date"].min()], "x2": [min(pd.Timestamp(recon_until), d["date"].max())],
+                             "t": ["재구성 데이터 구간"]})
+        layers.append(alt.Chart(band).mark_rect(color="#94A3B8", opacity=0.10).encode(
+            x="x:T", x2="x2:T", tooltip=alt.Tooltip("t:N", title="구분")))
+        layers.append(alt.Chart(band).mark_text(align="left", baseline="top", dx=4, dy=4, fontSize=10,
+                                                color="#64748B").encode(x="x:T", y=alt.value(0), text="t:N"))
+    layers.append(lines)
     if target:
         layers.append(alt.Chart(pd.DataFrame({"y": [target]})).mark_rule(
             color="#F03E3E", strokeDash=[6, 4], size=2).encode(y="y:Q"))
@@ -373,3 +382,20 @@ def run_weekly_bar(weekly: pd.DataFrame, goal_km: float | None = None):
         layers.append(alt.Chart(pd.DataFrame({"y": [goal_km], "t": [f"목표 {goal_km:g}km"]})).mark_text(
             align="left", dx=4, dy=-8, color="#F03E3E", fontWeight="bold").encode(y="y:Q", text="t:N", x=alt.value(0)))
     return _finish(alt.layer(*layers), 290)
+
+
+def backtest_chart(table: pd.DataFrame):
+    """백테스트: 가린 주의 실제 1RM(파랑) vs 예측(주황 점선)"""
+    d = table.rename(columns={"주차": "week"}).copy()
+    d["week"] = pd.to_datetime(d["week"])
+    long = d.melt(id_vars=["week"], value_vars=["실제", "예측"], var_name="kind", value_name="kg")
+    chart = alt.Chart(long).mark_line(point=alt.OverlayMarkDef(size=55, filled=True), strokeWidth=2.5).encode(
+        x=alt.X("week:T", title="주 시작일", axis=alt.Axis(format="%m/%d", values=list(d["week"]))),
+        y=alt.Y("kg:Q", title="추정 1RM (kg)", scale=alt.Scale(zero=False)),
+        color=alt.Color("kind:N", title=None, scale=alt.Scale(domain=["실제", "예측"], range=[PRIMARY, "#F76707"])),
+        strokeDash=alt.StrokeDash("kind:N", legend=None,
+                                  scale=alt.Scale(domain=["실제", "예측"], range=[[1, 0], [5, 3]])),
+        tooltip=[alt.Tooltip("week:T", title="주 시작일", format="%Y-%m-%d"), alt.Tooltip("kind:N", title="구분"),
+                 alt.Tooltip("kg:Q", title="1RM(kg)", format=".1f")],
+    )
+    return _finish(chart, 230)

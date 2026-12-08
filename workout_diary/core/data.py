@@ -37,27 +37,33 @@ INBODY_GOOD = {"인바디점수": 1, "체중(kg)": 0, "골격근량(kg)": 1, "�
 #   avg: 선 값, kind: "평균"/"기준", label: 선 이름, band: 정상 범위(선택)
 #   ratio=True면 '체중 × 비율'로 측정일마다 계산 (같은 체중의 평균 남성과 비교)
 INBODY_REF = {
-    "인바디점수": {"avg": 70, "kind": "평균", "label": "성인 평균 70점", "src": "InBody India 블로그"},
+    "인바디점수": {"avg": 70, "kind": "평균", "label": "성인 평균 70점", "src": "InBody 공식 블로그"},
     "체지방률(%)": {"avg": 22.9, "kind": "평균", "label": "20~30대 남성 평균 22.9%", "band": (10, 20),
-                  "band_label": "건강 범위 10~20%", "src": "Korean J Intern Med 2015 · GQ Korea"},
-    "BMI": {"avg": 24.9, "kind": "평균", "label": "20~30대 남성 평균 24.9", "band": (18.5, 24.9),
-            "band_label": "정상 18.5~24.9", "src": "Korean J Intern Med 2015 · WHO"},
-    "내장지방레벨": {"avg": 10, "kind": "기준", "label": "인바디 권장 10 미만", "src": "InBody Australia"},
-    "복부지방률": {"avg": 0.90, "kind": "기준", "label": "남성 복부비만 0.90", "band": (0.80, 0.90),
-                "band_label": "남성 표준 0.80~0.90", "src": "백록담한의원 칼럼"},
+                  "band_label": "인바디 권장 범위 10~20%", "src": "Korean J Intern Med 2015 · InBody 결과지 해석"},
+    "BMI": {"avg": 24.9, "kind": "평균", "label": "20~30대 남성 평균 24.9", "band": (18.5, 22.9),
+            "band_label": "정상 18.5~22.9 (대한비만학회)", "src": "Korean J Intern Med 2015 · 대한비만학회 2022"},
+    "내장지방레벨": {"avg": 10, "kind": "기준", "label": "인바디 권장 10 미만", "src": "InBody 결과지 해석"},
+    "복부지방률": {"avg": 0.90, "kind": "기준", "label": "WHO 남성 복부비만 기준 0.90", "src": "WHO 2008"},
     "골격근량(kg)": {"avg": 0.4353, "ratio": True, "kind": "평균", "label": "같은 체중 20~30대 평균(체중의 43.5%)",
                   "src": "Korean J Intern Med 2015"},
     "체지방량(kg)": {"avg": 0.229, "ratio": True, "kind": "평균", "label": "같은 체중 20~30대 평균(체중의 22.9%)",
                   "src": "Korean J Intern Med 2015"},
 }
+# 출처: 학술지(국민건강영양조사 기반 논문) · 학회 진료지침 · WHO 보고서 · 인바디 제조사 공식 자료
 INBODY_REF_SRC = {
     "Korean J Intern Med 2015": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4855102/",
-    "GQ Korea": "https://www.gqkorea.co.kr/?p=364797",
-    "WHO": "https://kjss.sports.re.kr/assets/pdf/1090/journal-37-2-156.pdf",
-    "InBody India 블로그": "https://www.inbody.in/blog/?p=3884",
-    "InBody Australia": "https://au.inbody.com/?p=7688",
-    "백록담한의원 칼럼": "https://www.baekrokdam.com/en/blog/인바디-내장지방-복부지방률",
+    "대한비만학회 2022": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10088549/",
+    "WHO 2008": "https://www.who.int/publications/i/item/9789241501491",
+    "InBody 결과지 해석": "https://au.inbody.com/result-sheet-interpretation/",
+    "InBody 공식 블로그": "https://www.inbody.in/blog/?p=3884",
 }
+# 대한비만학회 2022 BMI 분류 (한국인 기준)
+BMI_KSSO = [(18.5, "저체중"), (23.0, "정상"), (25.0, "비만 전단계"), (30.0, "1단계 비만"), (35.0, "2단계 비만"),
+            (float("inf"), "3단계 비만")]
+
+
+def bmi_class(v: float) -> str:
+    return next(label for limit, label in BMI_KSSO if v < limit)
 
 
 def inbody_ref_value(name: str, row) -> float | None:
@@ -75,7 +81,9 @@ def inbody_vs_ref(ib: pd.DataFrame) -> pd.DataFrame:
     for name, r in INBODY_REF.items():
         ref, v = inbody_ref_value(name, last), last[name]
         good, diff = INBODY_GOOD.get(name, 0), v - inbody_ref_value(name, last)
-        if "band" in r and good == 0:
+        if name == "BMI":  # 근육이 많으면 높게 나오는 지표라 판정과 함께 주의 문구
+            verdict = f"{bmi_class(v)} (대한비만학회)"
+        elif "band" in r and good == 0:
             verdict = "정상 범위" if r["band"][0] <= v <= r["band"][1] else "범위 밖"
         elif r["kind"] == "기준":
             verdict = "기준 통과 ✅" if v < ref else "기준 초과 ⚠️"
@@ -94,6 +102,13 @@ PART_COLORS = {
     "어깨": "#F59F00", "팔": "#7950F2", "기타": "#868E96",
 }
 WEEKDAYS = ["월", "화", "수", "목", "금", "토", "일"]
+# 데이터 출처 구분: 이 날짜까지의 근력 기록은 실제 루틴(종목·세트·횟수·벤치/스쿼트 1RM 변화)을 바탕으로
+# scripts/make_sample_data.py로 재구성한 데이터(그 외 무게·쉬는 요일은 추정), 다음 날부터는 앱에 직접 입력한 실제 기록
+RECON_UNTIL = date(2026, 11, 30)
+
+
+def data_source(d: date) -> str:
+    return "재구성" if d <= RECON_UNTIL else "실제"
 DEFAULT_SETTINGS = {"weekly_goal": 4, "targets": {}, "run_weekly_km": 10.0}
 RUN_COLOR = "#F76707"
 
@@ -125,7 +140,7 @@ def load_log() -> pd.DataFrame:
 
 
 def enrich(log: pd.DataFrame, ex: pd.DataFrame) -> pd.DataFrame:
-    extra = ["부위", "구분", "장비", "볼륨", "추정1RM"]
+    extra = ["부위", "구분", "장비", "볼륨", "추정1RM", "출처"]
     if log.empty:
         return pd.DataFrame(columns=LOG_COLS + extra)
     df = log.copy()  # 인덱스 = 저장소의 행 번호 (수정·삭제 시 사용)
@@ -140,6 +155,7 @@ def enrich(log: pd.DataFrame, ex: pd.DataFrame) -> pd.DataFrame:
     df["장비"] = df["운동명"].map(info["장비"]).fillna("-")
     df["볼륨"] = df["세트"] * df["횟수"] * df["무게(kg)"]  # 맨몸 운동은 0 (횟수로 따로 추적)
     df["추정1RM"] = estimate_1rm(df["무게(kg)"], df["횟수"])
+    df["출처"] = df["날짜"].map(data_source)
     return df
 
 
@@ -267,25 +283,69 @@ def forecast_lift(log: pd.DataFrame, name: str, target: float, weeks: int = 8) -
     - 시작점은 지금까지의 최고 1RM, 그 뒤로 같은 속도로 오른다고 가정 (실제로는 무거울수록 느려질 수 있음)
     기록이 4주 미만이면 None"""
     h = log[log["운동명"] == name] if not log.empty else log
-    if h.empty:
+    w = _weekly_1rm(h)
+    if w.empty:
         return None
-    s = session_max(h)
-    s["주차"] = s["날짜"].map(week_start)
-    w = s.groupby("주차", as_index=False)["추정1RM"].max().sort_values("주차")
     recent = w[w["주차"] >= w["주차"].max() - timedelta(weeks=weeks - 1)]
     if len(recent) < 4:
         return None
-    x = np.array([(d - recent["주차"].iloc[0]).days / 7 for d in recent["주차"]], dtype=float)
-    y = recent["추정1RM"].to_numpy(dtype=float)
-    slope, intercept = np.polyfit(x, y, 1)
-    resid = y - (slope * x + intercept)
-    r2 = float(1 - (resid ** 2).sum() / ((y - y.mean()) ** 2).sum()) if y.var() > 0 else 0.0
+    slope, intercept, r2 = _fit(recent)
     current, last_day = float(h["추정1RM"].max()), h["날짜"].max()
     out = {"slope": float(slope), "r2": r2, "weeks": weeks, "current": current, "from": last_day,
-           "target": float(target), "reached": current >= target, "eta": None}
+           "target": float(target), "reached": current >= target, "eta": None,
+           "recon": recent["주차"].min() <= RECON_UNTIL}  # 예측에 재구성 데이터가 섞였는지
     if not out["reached"] and slope > 0.05:  # 거의 안 오르면 예측하지 않는다
         out["eta"] = last_day + timedelta(days=round((target - current) / slope * 7))
     return out
+
+
+def _weekly_1rm(h: pd.DataFrame) -> pd.DataFrame:
+    """한 운동의 주(월요일 시작)별 최고 추정 1RM"""
+    if h.empty:
+        return pd.DataFrame(columns=["주차", "추정1RM"])
+    s = session_max(h)
+    s["주차"] = s["날짜"].map(week_start)
+    return s.groupby("주차", as_index=False)["추정1RM"].max().sort_values("주차").reset_index(drop=True)
+
+
+def _fit(w: pd.DataFrame) -> tuple[float, float, float]:
+    """주차(x, 첫 주 = 0) → 1RM(y) 직선 회귀: 기울기, 절편, R²"""
+    x = np.array([(d - w["주차"].iloc[0]).days / 7 for d in w["주차"]], dtype=float)
+    y = w["추정1RM"].to_numpy(dtype=float)
+    slope, intercept = np.polyfit(x, y, 1)
+    resid = y - (slope * x + intercept)
+    r2 = float(1 - (resid ** 2).sum() / ((y - y.mean()) ** 2).sum()) if y.var() > 0 else 0.0
+    return float(slope), float(intercept), r2
+
+
+def backtest_lift(log: pd.DataFrame, name: str, holdout: int = 4, weeks: int = 8) -> dict | None:
+    """예측 방법 검증(백테스트): 마지막 holdout주를 '모르는 척' 가리고, 그 전 weeks주로 같은 방법의 직선을 그려
+    가린 주의 1RM을 예측한 뒤 실제 기록과 비교한다.
+    - MAE(평균 절대 오차): 예측이 평균 몇 kg 빗나갔는지
+    - MAPE(평균 절대 백분율 오차): 실제 값 대비 몇 % 빗나갔는지"""
+    h = log[log["운동명"] == name] if not log.empty else log
+    w = _weekly_1rm(h)
+    if len(w) < holdout + 4:
+        return None
+    cut = w["주차"].max() - timedelta(weeks=holdout - 1)  # 이 주부터 가린다
+    train, test = w[w["주차"] < cut], w[w["주차"] >= cut]
+    train = train[train["주차"] >= train["주차"].max() - timedelta(weeks=weeks - 1)]
+    if len(train) < 4 or test.empty:
+        return None
+    slope, intercept, r2 = _fit(train)
+    x0 = train["주차"].iloc[0]
+    test = test.copy()
+    test["예측"] = [round(slope * (d - x0).days / 7 + intercept, 1) for d in test["주차"]]
+    test = test.rename(columns={"추정1RM": "실제"})
+    test["오차"] = (test["예측"] - test["실제"]).round(1)
+    real = h.loc[h["날짜"] > RECON_UNTIL, "날짜"]  # 그 주에 앱으로 입력한 실제 기록이 하나라도 있으면 '실제'
+    test["출처"] = test["주차"].map(
+        lambda d: "실제" if ((real >= d) & (real <= d + timedelta(days=6))).any() else "재구성")
+    return {"table": test[["주차", "실제", "예측", "오차", "출처"]].reset_index(drop=True),
+            "mae": float(test["오차"].abs().mean()),
+            "mape": float((test["오차"].abs() / test["실제"]).mean() * 100),
+            "train_from": train["주차"].min(), "train_to": train["주차"].max() + timedelta(days=6),
+            "slope": slope, "r2": r2, "holdout": holdout, "weeks": len(train)}
 
 
 def check_lift(hist: pd.DataFrame, weight: float, reps: int) -> str | None:
