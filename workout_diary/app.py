@@ -54,11 +54,6 @@ def lock_kw() -> dict:
     return {} if can_edit() else {"disabled": True, "help": LOCK_HELP}
 
 
-def body_visible() -> bool:
-    """인바디(체중·체지방 등)는 개인 건강 정보라, 비밀번호가 설정돼 있으면 잠금을 푼 경우에만 보여 준다"""
-    return can_edit()
-
-
 def empty_state() -> None:
     st.info("아직 운동 기록이 없어요. 왼쪽 메뉴의 **기록 추가**에서 첫 운동을 기록해 보세요!", icon="📝")
 
@@ -670,10 +665,6 @@ def page_running():
 def page_inbody():
     S.hero("인바디", "체성분 측정 결과로 운동의 효과를 숫자로 확인해요. 근육은 늘고, 지방은 줄었는지 한눈에 볼 수 있어요.",
            eyebrow="MY BODY COMPOSITION")
-    if not body_visible():
-        st.info("🔒 인바디(체중·체지방 등)는 개인 건강 정보라 **잠금을 해제했을 때만** 보여요. "
-                "왼쪽 사이드바에서 비밀번호를 입력해 주세요.", icon="🔒")
-        return
     ib = D.load_inbody()
     if ib.empty:
         st.info("아직 인바디 기록이 없어요. 아래 **측정 기록 관리**에서 첫 측정 결과를 입력해 보세요.", icon="📏")
@@ -860,10 +851,6 @@ def page_goals():
         for col, (_, r) in zip(cols, status.iloc[i:i + 3].iterrows()):
             with col:
                 with st.container(border=True):
-                    if r["종류"] == "inbody" and not body_visible():
-                        S.note_metric(st, r["목표"], "🔒 비공개", f"목표 {val(r, r['목표값'])}")
-                        st.caption("체성분은 개인 건강 정보라 잠금을 해제하면 보여요.")
-                        continue
                     S.note_metric(st, r["목표"], val(r, r["현재"]), f"목표 {val(r, r['목표값'])}")
                     st.progress(float(r["목표대비"]), text=f"목표 대비 현재 수준 {r['목표대비'] * 100:.0f}%")
                     left = f"{r['남은 양']:.0f}초" if r["종류"] == "run" else f"{r['남은 양']:g}{r['단위']}"
@@ -875,8 +862,6 @@ def page_goals():
 
     items = []
     for _, r in status.iterrows():
-        if r["종류"] == "inbody" and not body_visible():
-            continue
         pct = (r["목표값"] - r["시작"]) / r["시작"] * 100 if r["시작"] else 0
         items.append(("📌", f"<b>{r['목표']}</b> {val(r, r['시작'])} → {val(r, r['목표값'])} "
                             f"(<b>{pct:+.0f}%</b>) — 한 달에 약 <b>{step(r)}</b>하면 돼요."))
@@ -906,8 +891,7 @@ def page_goals():
             for c, name in zip(cs, names[i:i + 2]):
                 with c:
                     st.markdown(f"**{name}**")
-                    now = None if kinds.get(name) == "inbody" and not body_visible() else cur.get(name)
-                    show_chart(C.goal_path(ms, name, now, units.get(name, ""), pace=kinds.get(name) == "run"))
+                    show_chart(C.goal_path(ms, name, cur.get(name), units.get(name, ""), pace=kinds.get(name) == "run"))
         shown = ms.copy()
         for name in names:
             if kinds.get(name) == "run":
@@ -978,7 +962,7 @@ def sidebar() -> None:
                 f'<div class="side-stat">📁 기록 <b>{len(df):,}</b>건 · 운동 <b>{df["운동명"].nunique()}</b>종</div>'
                 f'<div class="side-stat">📆 {df["날짜"].min():%Y.%m.%d} ~ {df["날짜"].max():%Y.%m.%d}</div>',
                 unsafe_allow_html=True)
-        ib = D.load_inbody() if body_visible() else pd.DataFrame()
+        ib = D.load_inbody()
         if not ib.empty:
             st.markdown(f'<div class="side-stat">📏 인바디 <b>{len(ib)}</b>회 · 골격근량 <b>{ib.iloc[-1]["골격근량(kg)"]:g}</b>kg</div>',
                         unsafe_allow_html=True)
