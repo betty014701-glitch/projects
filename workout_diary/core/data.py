@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from datetime import date, timedelta
+from html import escape
 
 import numpy as np
 import pandas as pd
@@ -248,6 +249,16 @@ def goal_status(goals: dict, log: pd.DataFrame, inbody: pd.DataFrame, run: pd.Da
                      "월 필요량": left / months_left,
                      "기준일": when, "남은 개월": months_left})
     return pd.DataFrame(rows)
+
+
+def lift_gain(log: pd.DataFrame, name: str) -> tuple[float, float] | None:
+    """운동 기록을 시작한 첫날의 추정 1RM과 지금까지의 최고 추정 1RM (기록이 2일 미만이면 None)"""
+    if log.empty:
+        return None
+    s = session_max(log[log["운동명"] == name]).sort_values("날짜")
+    if len(s) < 2:
+        return None
+    return float(s["추정1RM"].iloc[0]), float(s["추정1RM"].max())
 
 
 def load_settings() -> dict:
@@ -563,7 +574,7 @@ def insights(df: pd.DataFrame, weekly: pd.DataFrame, goal: int) -> list[tuple[st
         share = share / share.sum()
         weak = share.idxmin()
         if share.min() < 0.15:
-            out.append(("⚖️", f"최근 4주 <b>{weak}</b> 운동 비중이 <b>{share.min() * 100:.0f}%</b>로 낮아요. 균형을 맞춰 보세요."))
+            out.append(("⚖️", f"최근 4주 <b>{escape(weak)}</b> 운동 비중이 <b>{share.min() * 100:.0f}%</b>로 낮아요. 균형을 맞춰 보세요."))
 
     # 4) 가장 많이 성장한 운동 (복합 운동의 추정 1RM 기준, 4회 이상 수행)
     #    가벼운 고립 운동은 2.5kg만 올라도 %가 크게 튀므로 제외
@@ -577,11 +588,11 @@ def insights(df: pd.DataFrame, weekly: pd.DataFrame, goal: int) -> list[tuple[st
                 growth.append((name, (best - first) / first * 100))
     if growth:
         name, rate = max(growth, key=lambda x: x[1])
-        out.append(("🚀", f"가장 많이 성장한 운동은 <b>{name}</b>! 추정 1RM이 <b>{rate:+.0f}%</b> 늘었어요."))
+        out.append(("🚀", f"가장 많이 성장한 운동은 <b>{escape(name)}</b>! 추정 1RM이 <b>{rate:+.0f}%</b> 늘었어요."))
     bw = s[s["맨몸"]]
     for name, g in bw.groupby("운동명"):
         if len(g) >= 4:
-            out.append(("🤸", f"맨몸 운동 <b>{name}</b>는 최고 <b>{int(g['최고횟수'].iloc[:2].mean())}회 → "
+            out.append(("🤸", f"맨몸 운동 <b>{escape(name)}</b>는 최고 <b>{int(g['최고횟수'].iloc[:2].mean())}회 → "
                               f"{int(g['최고횟수'].iloc[-3:].max())}회</b>로 늘었어요."))
             break
 

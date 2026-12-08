@@ -13,6 +13,7 @@
     data/           운동 기록, 러닝 기록, 인바디 측정, 운동 마스터, 설정 파일
 """
 from datetime import date, timedelta
+from html import escape
 
 import pandas as pd
 import streamlit as st
@@ -303,8 +304,8 @@ def page_analysis():
         share = (share / share.sum()).reindex([p for p in D.PARTS if p in share.index])
         top, low = share.idxmax(), share.idxmin()
         S.insight_list([
-            ("💪", f"가장 많이 훈련한 부위는 <b>{top}</b>({share[top] * 100:.0f}%)예요."),
-            ("⚖️", f"가장 적게 훈련한 부위는 <b>{low}</b>({share[low] * 100:.0f}%)예요. "
+            ("💪", f"가장 많이 훈련한 부위는 <b>{escape(top)}</b>({share[top] * 100:.0f}%)예요."),
+            ("⚖️", f"가장 적게 훈련한 부위는 <b>{escape(low)}</b>({share[low] * 100:.0f}%)예요. "
                   f"5분할 기준 이상적인 비중은 부위당 약 20%예요."),
         ])
 
@@ -416,7 +417,7 @@ def week_report(df_all: pd.DataFrame, df: pd.DataFrame, goal: int) -> None:
         items.append(("😴", f"근력 운동을 쉰 날: <b>{', '.join(rest)}</b>"))
     if vol > 0:
         top = frame.loc[frame["볼륨"].idxmax()]
-        items.append(("🔥", f"볼륨이 가장 높았던 날은 <b>{top['표시']}</b> ({top['부위']}, <b>{top['볼륨']:,.0f}kg</b>)이에요."))
+        items.append(("🔥", f"볼륨이 가장 높았던 날은 <b>{top['표시']}</b> ({escape(top['부위'])}, <b>{top['볼륨']:,.0f}kg</b>)이에요."))
     if not run.empty:
         pace = run["초"].sum() / run["거리(km)"].sum()
         items.append(("🏃", f"러닝은 <b>{len(run)}회 · {km:g}km</b>, 평균 페이스 <b>{D.fmt_pace(pace)}</b>예요."))
@@ -424,7 +425,7 @@ def week_report(df_all: pd.DataFrame, df: pd.DataFrame, goal: int) -> None:
     ev = ev[ev["날짜"] >= start]
     if not ev.empty:
         items.append(("🏆", f"이번 1주 동안 PR을 <b>{len(ev)}번</b> 갱신했어요: "
-                            + ", ".join(f"{r['운동명']} {r['신기록']}" for _, r in ev.head(3).iterrows())))
+                            + ", ".join(f"{escape(r['운동명'])} {r['신기록']}" for _, r in ev.head(3).iterrows())))
     S.insight_list(items)
 
 
@@ -769,10 +770,17 @@ def page_goals():
         pct = (r["목표값"] - r["시작"]) / r["시작"] * 100 if r["시작"] else 0
         items.append(("📌", f"<b>{r['목표']}</b> {val(r, r['시작'])} → {val(r, r['목표값'])} "
                             f"(<b>{pct:+.0f}%</b>) — 한 달에 약 <b>{step(r)}</b>하면 돼요."))
-    rm = status[status["목표"].str.contains("1RM")]
-    if not rm.empty:
-        items.append(("🏋️", "올해는 벤치 +55kg, 스쿼트 +80kg를 올렸지만 무게가 무거울수록 오르는 속도는 느려져요. "
-                            "그래서 내년 목표는 분기마다 증가 폭을 조금씩 줄여서 잡았어요."))
+    # 기록에서 직접 계산한 '지금까지 오른 양' (숫자를 코드에 적어 두지 않음)
+    log = D.load_log()
+    gains = []
+    for g in goals.get("goals", []):
+        if g["kind"] == "exercise" and (gain := D.lift_gain(log, g["key"])):
+            start, best = gain
+            gains.append(f"{escape(g['key'])} <b>{best - start:+g}kg</b>({start:g}→{best:g}kg)")
+    if gains:
+        since = log["날짜"].min()
+        items.append(("🏋️", f"{since:%Y.%m}부터 추정 1RM을 " + ", ".join(gains) + " 올렸지만, "
+                            "무게가 무거울수록 오르는 속도는 느려져요. 그래서 목표는 분기마다 증가 폭을 조금씩 줄여서 잡았어요."))
     if (status["종류"] == "run").any():
         items.append(("🏃", "러닝은 같은 속도로만 달리면 페이스가 잘 줄지 않아요. "
                             "주 3회를 <b>인터벌 · 템포런 · 편한 러닝</b>으로 나눠 달리는 계획을 아래에 넣었어요."))
@@ -879,7 +887,8 @@ pages = {
         st.Page(page_analysis, title="통계 분석", icon=":material/insights:", url_path="analysis"),
         st.Page(page_running, title="러닝", icon=":material/directions_run:", url_path="running"),
         st.Page(page_inbody, title="인바디", icon=":material/monitor_weight:", url_path="inbody"),
-        st.Page(page_goals, title="2027 목표", icon=":material/flag:", url_path="goals"),
+        st.Page(page_goals, title=f"{D.load_goals().get('year', date.today().year + 1)} 목표", icon=":material/flag:",
+                url_path="goals"),
     ],
     "설정": [st.Page(page_settings, title="목표 · 설정", icon=":material/tune:", url_path="settings")],
 }
