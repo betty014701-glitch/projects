@@ -39,11 +39,13 @@ def _secrets() -> dict | None:
             return None
         sheet = st.secrets["gsheets"]
         if "service_account_json" in sheet:  # 키 파일(JSON) 내용을 그대로 붙여 넣은 경우
-            try:
-                account = json.loads(sheet["service_account_json"])
-            except json.JSONDecodeError:
+            raw = str(sheet["service_account_json"])
+            try:  # 안내 문구 등이 앞뒤에 남아 있어도 { ... } 부분만 읽는다
+                account = json.loads(raw[raw.find("{"): raw.rfind("}") + 1], strict=False)
+            except json.JSONDecodeError as e:
                 st.error("시크릿의 `service_account_json` 내용이 JSON 형식이 아니에요. "
-                         "키 파일을 { 부터 } 까지 빠짐없이 붙여 넣었는지 확인해 주세요.", icon="🚫")
+                         "키 파일을 { 부터 } 까지 빠짐없이 붙여 넣었는지 확인해 주세요. "
+                         f"(읽은 글자 수 {len(raw)}자, 오류 위치 {e.lineno}번째 줄 {e.colno}번째 칸: {e.msg})", icon="🚫")
                 st.stop()
         elif "gcp_service_account" in st.secrets:  # 키 값을 TOML 항목으로 하나씩 옮겨 적은 경우
             account = dict(st.secrets["gcp_service_account"])
