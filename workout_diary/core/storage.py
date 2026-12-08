@@ -1,6 +1,6 @@
 """저장소 계층: 기록을 어디에 읽고 쓸지 결정한다.
 
-- 구글 시트 모드: Streamlit 시크릿에 [gsheets]와 [gcp_service_account]가 있으면 사용
+- 구글 시트 모드: Streamlit 시크릿 [gsheets]에 시트 주소와 서비스 계정 키가 있으면 사용
     → Streamlit Cloud처럼 서버 파일이 재시작마다 초기화되는 환경에서도 기록이 남는다.
 - 로컬 CSV 모드: 시크릿이 없으면 data/ 폴더의 CSV·JSON 파일을 그대로 사용 (내 PC 실행용)
 
@@ -35,9 +35,21 @@ def _secrets() -> dict | None:
         # 시크릿 파일이 없을 때 st.secrets를 바로 열면 화면에 오류 상자가 뜨는 버전이 있어 먼저 확인
         if hasattr(st.secrets, "load_if_toml_exists") and not st.secrets.load_if_toml_exists():
             return None
-        if "gsheets" in st.secrets and "gcp_service_account" in st.secrets:
-            return {"spreadsheet": str(st.secrets["gsheets"]["spreadsheet"]).strip(),
-                    "account": dict(st.secrets["gcp_service_account"])}
+        if "gsheets" not in st.secrets:
+            return None
+        sheet = st.secrets["gsheets"]
+        if "service_account_json" in sheet:  # 키 파일(JSON) 내용을 그대로 붙여 넣은 경우
+            try:
+                account = json.loads(sheet["service_account_json"])
+            except json.JSONDecodeError:
+                st.error("시크릿의 `service_account_json` 내용이 JSON 형식이 아니에요. "
+                         "키 파일을 { 부터 } 까지 빠짐없이 붙여 넣었는지 확인해 주세요.", icon="🚫")
+                st.stop()
+        elif "gcp_service_account" in st.secrets:  # 키 값을 TOML 항목으로 하나씩 옮겨 적은 경우
+            account = dict(st.secrets["gcp_service_account"])
+        else:
+            return None
+        return {"spreadsheet": str(sheet["spreadsheet"]).strip(), "account": account}
     except Exception:  # 시크릿 파일 자체가 없는 경우 (로컬 실행)
         return None
     return None

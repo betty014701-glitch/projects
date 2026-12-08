@@ -13,7 +13,7 @@ streamlit run app.py
 ## 기록 저장 방식 — 구글 시트 / 로컬 CSV
 | 모드 | 조건 | 저장 위치 |
 |---|---|---|
-| ☁️ 구글 시트 | Streamlit 시크릿에 `[gsheets]`, `[gcp_service_account]`가 있을 때 | 구글 시트의 탭 5개 (`workout_log`, `exercises`, `running_log`, `inbody`, `settings`) |
+| ☁️ 구글 시트 | Streamlit 시크릿 `[gsheets]`에 시트 주소와 서비스 계정 키가 있을 때 | 구글 시트의 탭 5개 (`workout_log`, `exercises`, `running_log`, `inbody`, `settings`) |
 | 💾 로컬 CSV | 시크릿이 없을 때 (내 PC 실행) | `data/` 폴더의 CSV·JSON 파일 |
 
 - Streamlit Cloud는 앱이 다시 시작될 때마다 서버 파일이 처음 상태로 돌아가서, 앱에서 저장한 기록이 사라집니다.
@@ -31,7 +31,7 @@ streamlit run app.py
 4. **앱 배포**: [share.streamlit.io](https://share.streamlit.io)에서 저장소 `betty014701-glitch/projects`, 브랜치 `main`,
    메인 파일 `workout_diary/app.py`로 앱 생성.
 5. **시크릿 입력**: 앱의 Settings → Secrets에 `.streamlit/secrets.toml.example` 형식대로
-   시트 주소와 2번 JSON 키 값을 붙여 넣고 저장 → 앱이 다시 시작되며 시트에 탭이 만들어진다.
+   시트 주소와 2번 JSON 키 파일 내용 전체(`service_account_json`)를 붙여 넣고 저장 → 앱이 다시 시작되며 시트에 탭이 만들어진다.
 > 서비스 계정 키는 비밀번호와 같습니다. `.streamlit/secrets.toml`은 `.gitignore`에 들어 있어 깃허브에 올라가지 않습니다.
 
 ## 주요 기능
