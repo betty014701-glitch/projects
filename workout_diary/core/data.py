@@ -1,30 +1,26 @@
-"""데이터 계층: 파일 입출력, 파생 지표 계산, 분석 함수
+"""데이터 계층: 기록 입출력, 파생 지표 계산, 분석 함수
 
-- workout_log.csv : 날짜, 운동명, 세트, 횟수, 무게(kg), 메모
-- exercises.csv   : 운동명, 부위, 구분, 장비   (운동명으로 기록과 연결)
-- running_log.csv : 날짜, 거리(km), 시간(분:초), 메모   (러닝 기록, 근력 기록과 별도 관리)
-- inbody.csv      : 측정일, 인바디점수, 체중, 골격근량, 체지방량, 체지방률, BMI, 기초대사량 등 (인바디 측정 결과)
-- goals.json      : 연간 목표(벤치·스쿼트 1RM, 골격근량, 인바디점수, 러닝 페이스)와 분기별 중간 목표
-- plan_2027.md    : 목표를 위한 운동 계획 (화면에 그대로 보여 줌)
-- settings.json   : weekly_goal, targets, run_weekly_km
+기록은 core/storage.py를 통해 읽고 쓴다 (구글 시트 또는 로컬 CSV).
+- workout_log : 날짜, 운동명, 세트, 횟수, 무게(kg), 메모
+- exercises   : 운동명, 부위, 구분, 장비   (운동명으로 기록과 연결)
+- running_log : 날짜, 거리(km), 시간(분:초), 메모   (러닝 기록, 근력 기록과 별도 관리)
+- inbody      : 측정일, 인바디점수, 체중, 골격근량, 체지방량, 체지방률, BMI, 기초대사량 등 (인바디 측정 결과)
+- settings    : weekly_goal, targets, run_weekly_km
+아래 두 파일은 앱에서 수정하지 않으므로 data/ 폴더에서 바로 읽는다.
+- goals.json   : 연간 목표(벤치·스쿼트 1RM, 골격근량, 인바디점수, 러닝 페이스)와 분기별 중간 목표
+- plan_2027.md : 목표를 위한 운동 계획 (화면에 그대로 보여 줌)
 """
 from __future__ import annotations
 
 import json
 from datetime import date, timedelta
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import streamlit as st
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data"
-LOG_FILE = DATA_DIR / "workout_log.csv"
-EX_FILE = DATA_DIR / "exercises.csv"
-SETTINGS_FILE = DATA_DIR / "settings.json"
-RUN_FILE = DATA_DIR / "running_log.csv"
-INBODY_FILE = DATA_DIR / "inbody.csv"
+from core import storage
+from core.storage import DATA_DIR
+
 GOALS_FILE = DATA_DIR / "goals.json"
 PLAN_FILE = DATA_DIR / "plan_2027.md"
 
@@ -102,27 +98,24 @@ RUN_COLOR = "#F76707"
 
 
 # =====================================================================
-# 파일 입출력 (파일 수정 시각을 캐시 키로 사용 → 저장하면 자동 갱신)
+# 데이터 입출력 — 실제 저장 위치(구글 시트 / 로컬 CSV)는 core/storage.py가 결정
 # =====================================================================
-def _mtime(path: Path) -> float:
-    return path.stat().st_mtime if path.exists() else 0.0
-
-
-@st.cache_data(show_spinner=False)
-def _read_csv(path_str: str, mtime: float, columns: tuple) -> pd.DataFrame:
-    path = Path(path_str)
-    if not path.exists():
-        return pd.DataFrame(columns=list(columns))
-    return pd.read_csv(path, encoding="utf-8-sig")
+def _date_sorted(df: pd.DataFrame, cols: list[str], date_col: str) -> pd.DataFrame:
+    """저장 직전 정리: 필요한 열만, 날짜는 'YYYY-MM-DD' 글자로, 날짜순 정렬"""
+    out = df[cols].dropna(subset=[date_col]).copy()
+    out[date_col] = pd.to_datetime(out[date_col]).dt.strftime("%Y-%m-%d")
+    if "메모" in out.columns:
+        out["메모"] = out["메모"].fillna("")
+    return out.sort_values(date_col, kind="stable")
 
 
 def load_exercises() -> pd.DataFrame:
-    ex = _read_csv(str(EX_FILE), _mtime(EX_FILE), tuple(EX_COLS)).copy()
+    ex = storage.read_table("exercises", EX_COLS)
     return ex.dropna(subset=["운동명"]).drop_duplicates("운동명").reset_index(drop=True)
 
 
 def load_raw_log() -> pd.DataFrame:
-    return _read_csv(str(LOG_FILE), _mtime(LOG_FILE), tuple(LOG_COLS)).copy()
+    return storage.read_table("workout_log", LOG_COLS)
 
 
 def load_log() -> pd.DataFrame:
@@ -134,7 +127,7 @@ def enrich(log: pd.DataFrame, ex: pd.DataFrame) -> pd.DataFrame:
     extra = ["부위", "구분", "장비", "볼륨", "추정1RM"]
     if log.empty:
         return pd.DataFrame(columns=LOG_COLS + extra)
-    df = log.copy()  # 인덱스 = CSV 행 번호 (수정·삭제 시 사용)
+    df = log.copy()  # 인덱스 = 저장소의 행 번호 (수정·삭제 시 사용)
     df["날짜"] = pd.to_datetime(df["날짜"]).dt.date
     df["메모"] = df["메모"].fillna("").astype(str)
     df["세트"] = pd.to_numeric(df["세트"], errors="coerce").fillna(0).astype(int)
@@ -150,35 +143,28 @@ def enrich(log: pd.DataFrame, ex: pd.DataFrame) -> pd.DataFrame:
 
 
 def save_log(df: pd.DataFrame) -> None:
-    DATA_DIR.mkdir(exist_ok=True)
-    out = df[LOG_COLS].copy()
-    out["날짜"] = pd.to_datetime(out["날짜"]).dt.strftime("%Y-%m-%d")
-    out["메모"] = out["메모"].fillna("")
-    out = out.sort_values("날짜", kind="stable")
-    out.to_csv(LOG_FILE, index=False, encoding="utf-8-sig")
+    storage.write_table("workout_log", _date_sorted(df, LOG_COLS, "날짜"), LOG_COLS)
 
 
 def append_record(record: dict) -> None:
-    raw = load_raw_log()
-    save_log(pd.concat([raw, pd.DataFrame([record])], ignore_index=True))
+    storage.append_rows("workout_log", _date_sorted(pd.DataFrame([record]), LOG_COLS, "날짜"), LOG_COLS)
 
 
 def save_exercises(ex: pd.DataFrame) -> None:
-    DATA_DIR.mkdir(exist_ok=True)
     ex = ex.dropna(subset=["운동명"])
     ex = ex[ex["운동명"].astype(str).str.strip() != ""].drop_duplicates("운동명")
-    ex[EX_COLS].to_csv(EX_FILE, index=False, encoding="utf-8-sig")
+    storage.write_table("exercises", ex[EX_COLS], EX_COLS)
 
 
 def add_exercise(name: str, part: str, kind: str, equip: str = "-") -> None:
     ex = load_exercises()
     if name not in set(ex["운동명"]):
-        save_exercises(pd.concat([ex, pd.DataFrame([[name, part, kind, equip]], columns=EX_COLS)]))
+        storage.append_rows("exercises", pd.DataFrame([[name, part, kind, equip]], columns=EX_COLS), EX_COLS)
 
 
 def load_inbody() -> pd.DataFrame:
     """인바디 측정 기록 (측정일 순)"""
-    df = _read_csv(str(INBODY_FILE), _mtime(INBODY_FILE), tuple(INBODY_COLS)).copy()
+    df = storage.read_table("inbody", INBODY_COLS)
     if df.empty:
         return pd.DataFrame(columns=INBODY_COLS)
     df["측정일"] = pd.to_datetime(df["측정일"]).dt.date
@@ -188,10 +174,7 @@ def load_inbody() -> pd.DataFrame:
 
 
 def save_inbody(df: pd.DataFrame) -> None:
-    DATA_DIR.mkdir(exist_ok=True)
-    out = df[INBODY_COLS].dropna(subset=["측정일"]).copy()
-    out["측정일"] = pd.to_datetime(out["측정일"]).dt.strftime("%Y-%m-%d")
-    out.sort_values("측정일").to_csv(INBODY_FILE, index=False, encoding="utf-8-sig")
+    storage.write_table("inbody", _date_sorted(df, INBODY_COLS, "측정일"), INBODY_COLS)
 
 
 def inbody_periods(inbody: pd.DataFrame, log: pd.DataFrame, run: pd.DataFrame) -> pd.DataFrame:
@@ -262,15 +245,11 @@ def goal_status(goals: dict, log: pd.DataFrame, inbody: pd.DataFrame, run: pd.Da
 
 
 def load_settings() -> dict:
-    if not SETTINGS_FILE.exists():
-        return dict(DEFAULT_SETTINGS)
-    data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-    return {**DEFAULT_SETTINGS, **data}
+    return {**DEFAULT_SETTINGS, **storage.read_settings()}
 
 
 def save_settings(settings: dict) -> None:
-    DATA_DIR.mkdir(exist_ok=True)
-    SETTINGS_FILE.write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
+    storage.write_settings(settings)
 
 
 # =====================================================================
@@ -317,7 +296,7 @@ def dist_group(km: float) -> str:
 
 
 def load_raw_run() -> pd.DataFrame:
-    return _read_csv(str(RUN_FILE), _mtime(RUN_FILE), tuple(RUN_COLS)).copy()
+    return storage.read_table("running_log", RUN_COLS)
 
 
 def load_run() -> pd.DataFrame:
@@ -344,17 +323,11 @@ def enrich_run(raw: pd.DataFrame) -> pd.DataFrame:
 
 
 def save_run(df: pd.DataFrame) -> None:
-    DATA_DIR.mkdir(exist_ok=True)
-    out = df[RUN_COLS].copy()
-    out["날짜"] = pd.to_datetime(out["날짜"]).dt.strftime("%Y-%m-%d")
-    out["메모"] = out["메모"].fillna("")
-    out = out.sort_values("날짜", kind="stable")
-    out.to_csv(RUN_FILE, index=False, encoding="utf-8-sig")
+    storage.write_table("running_log", _date_sorted(df, RUN_COLS, "날짜"), RUN_COLS)
 
 
 def append_run(record: dict) -> None:
-    raw = load_raw_run()
-    save_run(pd.concat([raw, pd.DataFrame([record])], ignore_index=True))
+    storage.append_rows("running_log", _date_sorted(pd.DataFrame([record]), RUN_COLS, "날짜"), RUN_COLS)
 
 
 def run_weekly(run: pd.DataFrame) -> pd.DataFrame:

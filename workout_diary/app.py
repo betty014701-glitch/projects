@@ -855,6 +855,7 @@ def sidebar() -> None:
         if not run.empty:
             st.markdown(f'<div class="side-stat">🏃 러닝 <b>{len(run)}</b>회 · <b>{run["거리(km)"].sum():,.0f}</b>km</div>',
                         unsafe_allow_html=True)
+        st.caption(D.storage.label())
 
 
 pages = {

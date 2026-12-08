@@ -10,6 +10,30 @@ streamlit run app.py
 > 발표 캡처 전에 `python scripts/make_sample_data.py`를 실행하면 샘플 데이터가 **오늘 날짜 기준**으로 다시 만들어집니다.
 > (기존 data 폴더 내용은 덮어써집니다)
 
+## 기록 저장 방식 — 구글 시트 / 로컬 CSV
+| 모드 | 조건 | 저장 위치 |
+|---|---|---|
+| ☁️ 구글 시트 | Streamlit 시크릿에 `[gsheets]`, `[gcp_service_account]`가 있을 때 | 구글 시트의 탭 5개 (`workout_log`, `exercises`, `running_log`, `inbody`, `settings`) |
+| 💾 로컬 CSV | 시크릿이 없을 때 (내 PC 실행) | `data/` 폴더의 CSV·JSON 파일 |
+
+- Streamlit Cloud는 앱이 다시 시작될 때마다 서버 파일이 처음 상태로 돌아가서, 앱에서 저장한 기록이 사라집니다.
+  그래서 배포한 앱은 **구글 시트**에 기록을 저장합니다.
+- 구글 시트에 탭이 없으면 앱이 처음 실행될 때 탭을 만들고 `data/` 폴더의 기존 기록으로 한 번 채웁니다.
+- 앱에서 저장하면 바로 반영되고, 시트에서 직접 고친 내용은 최대 10분 뒤 앱에 반영됩니다.
+- `goals.json`, `plan_2027.md`는 앱에서 수정하지 않으므로 계속 `data/` 폴더에서 읽습니다.
+- 저장 위치를 고르는 코드는 `core/storage.py` 한 곳에 모아 두어, 화면(app.py)과 분석 코드(core/data.py)는 어느 모드든 똑같이 동작합니다.
+
+## 배포 방법 (Streamlit Community Cloud + 구글 시트)
+1. **구글 시트 만들기**: 빈 구글 시트를 하나 만든다 (예: `FitLog 기록`).
+2. **서비스 계정 만들기**: [Google Cloud Console](https://console.cloud.google.com/)에서 프로젝트 생성 →
+   **Google Sheets API** 사용 설정 → 사용자 인증 정보 → 서비스 계정 생성 → 키 추가(JSON) 다운로드.
+3. **시트 공유**: 1번 시트의 공유 버튼에서 서비스 계정 이메일(`...@...iam.gserviceaccount.com`)을 **편집자**로 추가.
+4. **앱 배포**: [share.streamlit.io](https://share.streamlit.io)에서 저장소 `betty014701-glitch/projects`, 브랜치 `main`,
+   메인 파일 `workout_diary/app.py`로 앱 생성.
+5. **시크릿 입력**: 앱의 Settings → Secrets에 `.streamlit/secrets.toml.example` 형식대로
+   시트 주소와 2번 JSON 키 값을 붙여 넣고 저장 → 앱이 다시 시작되며 시트에 탭이 만들어진다.
+> 서비스 계정 키는 비밀번호와 같습니다. `.streamlit/secrets.toml`은 `.gitignore`에 들어 있어 깃허브에 올라가지 않습니다.
+
 ## 주요 기능
 | 메뉴 | 기능 |
 |---|---|
@@ -27,7 +51,8 @@ streamlit run app.py
 workout_diary/
 ├── app.py                  # 화면(페이지) 구성 및 내비게이션
 ├── core/
-│   ├── data.py             # 데이터 입출력, 지표 계산(볼륨·1RM), 분석·인사이트
+│   ├── storage.py          # 저장소: 구글 시트 / 로컬 CSV 읽기·쓰기
+│   ├── data.py             # 데이터 정리, 지표 계산(볼륨·1RM), 분석·인사이트
 │   ├── charts.py           # Altair 시각화
 │   └── style.py            # CSS 디자인, UI 컴포넌트
 ├── data/
@@ -39,7 +64,9 @@ workout_diary/
 │   ├── exercises.csv       # 운동 마스터 데이터
 │   └── settings.json       # 목표 설정
 ├── scripts/make_sample_data.py   # 가상 샘플 데이터 생성
-├── .streamlit/config.toml  # 테마 색상
+├── .streamlit/
+│   ├── config.toml         # 테마 색상
+│   └── secrets.toml.example  # 구글 시트 연결 설정 예시
 └── requirements.txt
 ```
 
