@@ -106,8 +106,8 @@ def weekly_volume_area(weekly: pd.DataFrame):
     return _finish(alt.layer(area, points), 290)
 
 
-def growth_line(sessions: pd.DataFrame, target: float | None = None):
-    """운동별 최고 무게 & 추정 1RM 추이"""
+def growth_line(sessions: pd.DataFrame, target: float | None = None, forecast: dict | None = None):
+    """운동별 최고 무게 & 추정 1RM 추이 (+ 목표선, 목표 도달 예측 점선)"""
     d = sessions[["날짜", "최고무게", "추정1RM"]].rename(columns={"날짜": "date", "최고무게": "최고 무게", "추정1RM": "추정 1RM"})
     d["date"] = pd.to_datetime(d["date"])
     long = d.melt("date", var_name="metric", value_name="kg")
@@ -128,6 +128,16 @@ def growth_line(sessions: pd.DataFrame, target: float | None = None):
             color="#F03E3E", strokeDash=[6, 4], size=2).encode(y="y:Q"))
         layers.append(alt.Chart(pd.DataFrame({"y": [target], "t": [f"목표 {target:g}kg"]})).mark_text(
             align="left", dx=4, dy=-8, color="#F03E3E", fontWeight="bold").encode(y="y:Q", text="t:N", x=alt.value(0)))
+    if forecast and forecast.get("eta"):
+        f = pd.DataFrame({"date": pd.to_datetime([forecast["from"], forecast["eta"]]),
+                          "kg": [forecast["current"], forecast["target"]],
+                          "t": ["", f"예상 {forecast['eta']:%Y.%m}"]})
+        layers.append(alt.Chart(f).mark_line(color="#F76707", strokeDash=[4, 4], strokeWidth=2.2,
+                                             point=alt.OverlayMarkDef(size=40, color="#F76707")).encode(
+            x="date:T", y="kg:Q",
+            tooltip=[alt.Tooltip("date:T", title="날짜", format="%Y-%m-%d"), alt.Tooltip("kg:Q", title="예측(kg)")]))
+        layers.append(alt.Chart(f.tail(1)).mark_text(align="right", dx=-6, dy=14, color="#F76707",
+                                                    fontWeight="bold").encode(x="date:T", y="kg:Q", text="t:N"))
     return _finish(alt.layer(*layers), 320)
 
 

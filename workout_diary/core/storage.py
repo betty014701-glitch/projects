@@ -9,8 +9,9 @@
 """
 from __future__ import annotations
 
+import hmac
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -24,6 +25,8 @@ SETTINGS_COLS = ["key", "value"]
 DATE_COLS = ("날짜", "측정일")  # 시트에서 직접 입력하면 날짜가 숫자(일련번호)로 들어올 수 있어 변환
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 CACHE_TTL = 600  # 초. 앱에서 저장하면 즉시 갱신되고, 시트를 직접 고친 내용은 최대 10분 뒤 반영
+BACKUP_PREFIX = "backup_"  # 덮어쓰기 직전 내용을 보관하는 탭(로컬은 data/backup/ 폴더)
+KST = timezone(timedelta(hours=9))
 
 
 # =====================================================================
@@ -64,6 +67,26 @@ def use_gsheets() -> bool:
 def label() -> str:
     """사이드바에 보여 줄 저장 위치"""
     return "☁️ 구글 시트에 저장 중" if use_gsheets() else "💾 로컬 CSV 파일에 저장 중"
+
+
+# =====================================================================
+# 수정 권한 (비밀번호)
+# =====================================================================
+def edit_password() -> str | None:
+    """시크릿 [auth] password. 없으면 None → 비밀번호 없이 누구나 저장 가능 (내 PC 실행용)"""
+    try:
+        if hasattr(st.secrets, "load_if_toml_exists") and not st.secrets.load_if_toml_exists():
+            return None
+        if "auth" in st.secrets and str(st.secrets["auth"].get("password", "")).strip():
+            return str(st.secrets["auth"]["password"]).strip()
+    except Exception:
+        return None
+    return None
+
+
+def check_password(text: str) -> bool:
+    pw = edit_password()
+    return pw is not None and hmac.compare_digest(text.strip().encode(), pw.encode())
 
 
 # =====================================================================
@@ -197,11 +220,45 @@ def read_table(name: str, columns: list[str]) -> pd.DataFrame:
     return _local_table(name, columns)
 
 
+def _now() -> str:
+    return datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _backup_sheet(book, name: str, values: list[list]) -> None:
+    """덮어쓰기 직전 내용을 backup_<표이름> 탭에 통째로 복사 (가장 최근 1회분 보관).
+    맨 오른쪽에 백업 시각 열을 붙여 언제 내용인지 알 수 있게 한다."""
+    import gspread
+
+    if len(values) <= 1:  # 머리글뿐이면 보관할 내용이 없다
+        return
+    width = max(len(r) for r in values)
+    rows = [list(r) + [""] * (width - len(r)) for r in values]
+    rows[0] = rows[0] + ["백업 시각"]
+    rows[1:] = [r + [_now()] for r in rows[1:]]
+    title = BACKUP_PREFIX + name
+    try:
+        bws = book.worksheet(title)
+        bws.clear()
+        bws.resize(rows=len(rows), cols=width + 1)
+    except gspread.exceptions.WorksheetNotFound:
+        bws = book.add_worksheet(title=title, rows=len(rows), cols=width + 1)
+    bws.update(values=rows, range_name="A1", value_input_option="RAW")
+
+
+def _backup_local(name: str) -> None:
+    src = SETTINGS_FILE if name == "settings" else _csv_path(name)
+    if src.exists():
+        dst = DATA_DIR / "backup"
+        dst.mkdir(exist_ok=True)
+        (dst / src.name).write_bytes(src.read_bytes())
+
+
 def write_table(name: str, df: pd.DataFrame, columns: list[str]) -> None:
-    """표 전체 덮어쓰기 (수정·삭제·정렬 후 저장)"""
+    """표 전체 덮어쓰기 (수정·삭제·정렬 후 저장). 덮어쓰기 전에 기존 내용을 백업한다."""
     df = df.reindex(columns=columns)
     if use_gsheets():
         ws = _worksheet(name, columns)
+        _backup_sheet(_book(), name, ws.get_all_values(value_render_option="UNFORMATTED_VALUE"))
         values = [columns] + _rows(df)
         ws.clear()
         ws.resize(rows=max(len(values), 2), cols=len(columns))
@@ -209,6 +266,7 @@ def write_table(name: str, df: pd.DataFrame, columns: list[str]) -> None:
         _clear_cache()
     else:
         DATA_DIR.mkdir(exist_ok=True)
+        _backup_local(name)
         df.to_csv(_csv_path(name), index=False, encoding="utf-8-sig")
 
 
@@ -218,8 +276,10 @@ def append_rows(name: str, df: pd.DataFrame, columns: list[str]) -> None:
     if use_gsheets():
         _worksheet(name, columns).append_rows(_rows(df), value_input_option="RAW")
         _clear_cache()
-    else:
-        write_table(name, pd.concat([read_table(name, columns), df], ignore_index=True), columns)
+    else:  # 행 추가는 기존 내용을 지우지 않으므로 백업 없이 바로 저장
+        DATA_DIR.mkdir(exist_ok=True)
+        pd.concat([read_table(name, columns), df], ignore_index=True).reindex(columns=columns).to_csv(
+            _csv_path(name), index=False, encoding="utf-8-sig")
 
 
 def read_settings() -> dict:
@@ -244,4 +304,5 @@ def write_settings(settings: dict) -> None:
         write_table("settings", df, SETTINGS_COLS)
     else:
         DATA_DIR.mkdir(exist_ok=True)
+        _backup_local("settings")
         SETTINGS_FILE.write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")

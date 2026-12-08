@@ -41,6 +41,19 @@ def show_chart(chart) -> None:
         st.altair_chart(chart, use_container_width=True)
 
 
+LOCK_HELP = "🔒 보기 전용이에요. 왼쪽 사이드바에서 비밀번호를 입력하면 저장할 수 있어요."
+
+
+def can_edit() -> bool:
+    """시크릿에 비밀번호가 없으면 항상 저장 가능, 있으면 사이드바에서 잠금 해제한 경우만"""
+    return D.storage.edit_password() is None or st.session_state.get("unlocked", False)
+
+
+def lock_kw() -> dict:
+    """저장 버튼에 붙이는 옵션: 잠겨 있으면 버튼을 끄고 이유를 툴팁으로"""
+    return {} if can_edit() else {"disabled": True, "help": LOCK_HELP}
+
+
 def empty_state() -> None:
     st.info("아직 운동 기록이 없어요. 왼쪽 메뉴의 **기록 추가**에서 첫 운동을 기록해 보세요!", icon="📝")
 
@@ -145,9 +158,15 @@ def page_record():
                 st.caption(f"이번 기록 → 볼륨 **{sets * reps * weight:,.0f} kg** · 추정 1RM **{est:.1f} kg**")
             else:
                 st.caption(f"이번 기록 → 맨몸 **{reps}회 × {sets}세트** (총 {sets * reps}회)")
-            save = st.button("기록 저장", type="primary", width="stretch")
-
-    hist = df[df["운동명"] == name] if name else df.iloc[0:0]
+            hist = df[df["운동명"] == name] if name else df.iloc[0:0]
+            warn = D.check_lift(hist, weight, reps)  # 오타로 보이는 값이면 한 번 더 확인
+            confirmed = True
+            if warn:
+                st.warning(warn, icon="⚠️")
+                confirmed = st.checkbox("입력한 값이 맞아요", key="confirm_lift")
+            save = st.button("기록 저장", type="primary", width="stretch", **lock_kw())
+            if not can_edit():
+                st.caption(LOCK_HELP)
     with right:
         S.section("📊 이 운동의 지난 기록")
         if hist.empty:
@@ -170,9 +189,9 @@ def page_record():
                 else:
                     S.info_card("최고 무게 (PR)", f"{hist['무게(kg)'].max():g} kg",
                                 f"추정 1RM 최고 {hist['추정1RM'].max():.1f} kg")
-            if bw_hist and reps > hist["횟수"].max():
+            if bw_hist and reps > hist["횟수"].max() and not warn:
                 st.success(f"지금 입력한 횟수는 PR보다 **{reps - hist['횟수'].max()}회** 많아요! 🔥")
-            elif not bw_hist and weight > hist["무게(kg)"].max():
+            elif not bw_hist and weight > hist["무게(kg)"].max() and not warn:
                 st.success(f"지금 입력한 무게는 PR보다 **{weight - hist['무게(kg)'].max():g}kg** 무거워요! 🔥")
             sessions = D.session_max(hist).sort_values("날짜").tail(12)
             if len(sessions) >= 2:
@@ -181,6 +200,8 @@ def page_record():
     if save:
         if not name:
             st.error("운동 이름을 입력해 주세요.")
+        elif not confirmed:
+            st.error("입력값을 확인한 뒤 **입력한 값이 맞아요**에 체크하고 저장해 주세요.")
         else:
             if is_new:
                 D.add_exercise(name, part, kind, equip)
@@ -193,6 +214,7 @@ def page_record():
             elif not hist.empty and not D.is_bodyweight(hist) and weight > hist["무게(kg)"].max():
                 flash["pr"] = f"{name} 최고 기록 갱신! {hist['무게(kg)'].max():g}kg → {weight:g}kg"
             st.session_state["flash"] = flash
+            st.session_state.pop("confirm_lift", None)  # 다음 입력 때 확인 체크가 남아 있지 않게
             st.rerun()
 
     today_df = df[df["날짜"] == date.today()]
@@ -249,7 +271,7 @@ def page_manage():
                            file_name=f"운동기록_{date.today():%Y%m%d}.csv", mime="text/csv")
     with tab_edit:
         st.caption("셀을 더블클릭해 수정하고, 행 왼쪽을 선택한 뒤 🗑️로 삭제하세요. 맨 아래 행에서 새 기록도 추가할 수 있어요. "
-                   "변경 후 반드시 **변경사항 저장**을 눌러 주세요.")
+                   "변경 후 반드시 **변경사항 저장**을 눌러 주세요. 저장 직전 내용은 자동으로 백업돼요.")
         edited = st.data_editor(
             view[D.LOG_COLS], num_rows="dynamic", hide_index=True, width="stretch", height=420,
             key=f"editor_{hash(tuple(view.index))}",
@@ -261,7 +283,7 @@ def page_manage():
                 "무게(kg)": st.column_config.NumberColumn(min_value=0.0, max_value=500.0, step=0.5, required=True),
                 "메모": st.column_config.TextColumn(),
             })
-        if st.button("변경사항 저장", type="primary"):
+        if st.button("변경사항 저장", type="primary", **lock_kw()):
             raw = D.load_raw_log()
             kept = raw.drop(index=view.index, errors="ignore")
             new = edited.dropna(subset=["날짜", "운동명", "세트", "횟수", "무게(kg)"])
@@ -347,8 +369,12 @@ def page_analysis():
                                   f"목표 {target:g} kg")
                 else:
                     S.note_metric(k4, "목표", "미설정", "목표 · 설정 메뉴에서 지정")
-                S.section("최고 무게 & 추정 1RM 추이", "추정 1RM = 무게 × (1 + 횟수 ÷ 30), Epley 공식")
-                show_chart(C.growth_line(sessions, target))
+                fc = D.forecast_lift(df_all, name, target) if target else None
+                S.section("최고 무게 & 추정 1RM 추이", "추정 1RM = 무게 × (1 + 횟수 ÷ 30), Epley 공식"
+                          + (" · 주황 점선 = 목표 도달 예측" if fc and fc["eta"] else ""))
+                show_chart(C.growth_line(sessions, target, fc))
+                if fc:
+                    st.caption(forecast_text(fc, unit="kg"))
 
     with t4:
         c1, c2 = st.columns(2, gap="large")
@@ -549,19 +575,29 @@ def page_running():
                 st.caption(f"이번 기록 → 페이스 **{D.fmt_pace(pace)}/km** · 평균 속도 **{km / (total / 3600):.1f} km/h**")
             b = bests[bests["구간"] == D.dist_group(km)]
             best_pace = D.parse_time(b.iloc[0]["최고 기록"]) / float(b.iloc[0]["거리(km)"]) if not b.empty else None
-            if total and best_pace and pace < best_pace:
+            warn = D.check_run(run, km, total)  # 오타로 보이는 시간이면 한 번 더 확인
+            confirmed = True
+            if warn:
+                st.warning(warn, icon="⚠️")
+                confirmed = st.checkbox("입력한 값이 맞아요", key="confirm_run")
+            elif total and best_pace and pace < best_pace:
                 st.success(f"지금 입력한 페이스는 {D.dist_group(km)} 최고 페이스({b.iloc[0]['페이스']})보다 빨라요! 🔥")
-            save = st.button("러닝 저장", type="primary", width="stretch", key="run_save")
+            save = st.button("러닝 저장", type="primary", width="stretch", key="run_save", **lock_kw())
+            if not can_edit():
+                st.caption(LOCK_HELP)
         if save:
             if not total:
                 st.error("시간을 입력해 주세요.")
+            elif not confirmed:
+                st.error("입력값을 확인한 뒤 **입력한 값이 맞아요**에 체크하고 저장해 주세요.")
             else:
                 D.append_run({"날짜": day.isoformat(), "거리(km)": float(km),
                               "시간": D.fmt_duration(total), "메모": memo})
                 flash = {"msg": f"{km:g}km {D.fmt_duration(total)} (페이스 {D.fmt_pace(pace)}) 저장 완료!"}
-                if best_pace and pace < best_pace:
+                if best_pace and pace < best_pace and not warn:
                     flash["pr"] = f"{D.dist_group(km)} 최고 페이스 갱신! {b.iloc[0]['페이스']} → {D.fmt_pace(pace)}"
                 st.session_state["run_flash"] = flash
+                st.session_state.pop("confirm_run", None)
                 st.rerun()
     with right:
         S.section("💡 러닝 인사이트")
@@ -609,7 +645,7 @@ def page_running():
                 "시간": st.column_config.TextColumn(required=True, help="분:초 (예: 27:45)"),
                 "메모": st.column_config.TextColumn(),
             })
-        if st.button("변경사항 저장", type="primary", key="run_edit_save"):
+        if st.button("변경사항 저장", type="primary", key="run_edit_save", **lock_kw()):
             new = edited.dropna(subset=["날짜", "거리(km)", "시간"])
             bad = new[new["시간"].map(D.parse_time).isna()]
             if not bad.empty:
@@ -725,7 +761,7 @@ def page_inbody():
             ib if not ib.empty else pd.DataFrame(columns=D.INBODY_COLS), num_rows="dynamic", hide_index=True,
             width="stretch", key=f"inbody_editor_{len(ib)}",
             column_config={"측정일": st.column_config.DateColumn(required=True, format="YYYY-MM-DD")})
-        if st.button("인바디 기록 저장", type="primary"):
+        if st.button("인바디 기록 저장", type="primary", **lock_kw()):
             D.save_inbody(edited)
             st.toast("인바디 기록을 저장했어요!", icon="📏")
             st.rerun()
@@ -734,6 +770,19 @@ def page_inbody():
 # =====================================================================
 # 7. 연간 목표
 # =====================================================================
+def forecast_text(fc: dict, unit: str = "kg", deadline: date | None = None) -> str:
+    """예측 결과를 한 문장으로"""
+    if fc["reached"]:
+        return f"🎉 이미 목표({fc['target']:g}{unit})에 도달했어요."
+    trend = f"최근 {fc['weeks']}주 추세 주 **{fc['slope']:+.1f}{unit}** (R² {fc['r2']:.2f})"
+    if not fc["eta"]:
+        return f"📉 {trend} — 거의 오르지 않아 도달 시점을 예측하기 어려워요."
+    when = f"**{fc['eta']:%Y년 %m월}** 도달 예상"
+    if deadline:
+        when += " ✅ 기한 안" if fc["eta"] <= deadline else f" ⚠️ 기한({deadline:%Y.%m}) 이후"
+    return f"📈 {trend}면 {when}. 무게가 무거울수록 오르는 속도는 느려지므로 실제로는 더 걸릴 수 있어요."
+
+
 def page_goals():
     goals = D.load_goals()
     year = goals.get("year", date.today().year + 1)
@@ -742,7 +791,9 @@ def page_goals():
     if not goals:
         st.info("아직 목표가 없어요. data/goals.json에 목표를 적어 주세요.", icon="🎯")
         return
-    status = D.goal_status(goals, D.load_log(), D.load_inbody(), D.load_run())
+    log = D.load_log()
+    status = D.goal_status(goals, log, D.load_inbody(), D.load_run())
+    keys = {g["name"]: g["key"] for g in goals.get("goals", [])}
     ms = pd.DataFrame(goals.get("milestones", []))
     kinds = dict(zip(status["목표"], status["종류"]))
 
@@ -764,6 +815,8 @@ def page_goals():
                     left = f"{r['남은 양']:.0f}초" if r["종류"] == "run" else f"{r['남은 양']:g}{r['단위']}"
                     st.caption(f"출발점 대비 진행 **{r['달성률'] * 100:.0f}%** · 남은 양 **{left}** · "
                                f"한 달에 약 **{step(r)}**")
+                    if r["종류"] == "exercise" and (fc := D.forecast_lift(log, keys[r["목표"]], r["목표값"])):
+                        st.caption(forecast_text(fc, deadline=date(int(year), 12, 31)))
 
     items = []
     for _, r in status.iterrows():
@@ -771,7 +824,6 @@ def page_goals():
         items.append(("📌", f"<b>{r['목표']}</b> {val(r, r['시작'])} → {val(r, r['목표값'])} "
                             f"(<b>{pct:+.0f}%</b>) — 한 달에 약 <b>{step(r)}</b>하면 돼요."))
     # 기록에서 직접 계산한 '지금까지 오른 양' (숫자를 코드에 적어 두지 않음)
-    log = D.load_log()
     gains = []
     for g in goals.get("goals", []):
         if g["kind"] == "exercise" and (gain := D.lift_gain(log, g["key"])):
@@ -833,7 +885,7 @@ def page_settings():
                                      "운동명": st.column_config.SelectboxColumn(options=sorted(ex["운동명"]), required=True),
                                      "목표 무게(kg)": st.column_config.NumberColumn(min_value=1.0, step=2.5, required=True),
                                  })
-            if st.button("목표 저장", type="primary", width="stretch"):
+            if st.button("목표 저장", type="primary", width="stretch", **lock_kw()):
                 tdf = tdf.dropna()
                 D.save_settings({**settings, "weekly_goal": goal, "run_weekly_km": float(run_goal),
                                  "targets": {r["운동명"]: float(r["목표 무게(kg)"]) for _, r in tdf.iterrows()}})
@@ -850,7 +902,7 @@ def page_settings():
                                          "장비": st.column_config.SelectboxColumn(
                                              options=["바벨", "덤벨", "머신", "케이블", "맨몸", "기타", "-"]),
                                      })
-            if st.button("운동 목록 저장", width="stretch"):
+            if st.button("운동 목록 저장", width="stretch", **lock_kw()):
                 D.save_exercises(ex_edit)
                 st.toast("운동 목록을 저장했어요!", icon="📚")
 
@@ -877,6 +929,26 @@ def sidebar() -> None:
             st.markdown(f'<div class="side-stat">🏃 러닝 <b>{len(run)}</b>회 · <b>{run["거리(km)"].sum():,.0f}</b>km</div>',
                         unsafe_allow_html=True)
         st.caption(D.storage.label())
+        edit_lock()
+
+
+def edit_lock() -> None:
+    """사이드바 잠금 장치: 보기는 누구나, 저장·수정·삭제는 비밀번호를 아는 사람만"""
+    if D.storage.edit_password() is None:
+        return
+    if st.session_state.get("unlocked"):
+        st.caption("🔓 수정 모드 (저장 가능)")
+        if st.button("잠그기", key="lock_btn"):
+            st.session_state["unlocked"] = False
+            st.rerun()
+        return
+    with st.form("unlock_form", border=False):
+        pw = st.text_input("🔒 보기 전용 · 수정하려면 비밀번호", type="password", key="unlock_pw")
+        if st.form_submit_button("잠금 해제"):
+            if D.storage.check_password(pw):
+                st.session_state["unlocked"] = True
+                st.rerun()
+            st.error("비밀번호가 맞지 않아요.")
 
 
 pages = {

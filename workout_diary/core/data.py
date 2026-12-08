@@ -261,6 +261,68 @@ def lift_gain(log: pd.DataFrame, name: str) -> tuple[float, float] | None:
     return float(s["추정1RM"].iloc[0]), float(s["추정1RM"].max())
 
 
+def forecast_lift(log: pd.DataFrame, name: str, target: float, weeks: int = 8) -> dict | None:
+    """최근 N주 '주별 최고 추정 1RM'에 직선 회귀(최소제곱법)를 적용해 목표 도달 시점을 예측한다.
+    - 기울기(slope): 한 주에 오르는 1RM(kg), R²: 직선이 기록을 얼마나 잘 설명하는지(1에 가까울수록 잘 맞음)
+    - 시작점은 지금까지의 최고 1RM, 그 뒤로 같은 속도로 오른다고 가정 (실제로는 무거울수록 느려질 수 있음)
+    기록이 4주 미만이면 None"""
+    h = log[log["운동명"] == name] if not log.empty else log
+    if h.empty:
+        return None
+    s = session_max(h)
+    s["주차"] = s["날짜"].map(week_start)
+    w = s.groupby("주차", as_index=False)["추정1RM"].max().sort_values("주차")
+    recent = w[w["주차"] >= w["주차"].max() - timedelta(weeks=weeks - 1)]
+    if len(recent) < 4:
+        return None
+    x = np.array([(d - recent["주차"].iloc[0]).days / 7 for d in recent["주차"]], dtype=float)
+    y = recent["추정1RM"].to_numpy(dtype=float)
+    slope, intercept = np.polyfit(x, y, 1)
+    resid = y - (slope * x + intercept)
+    r2 = float(1 - (resid ** 2).sum() / ((y - y.mean()) ** 2).sum()) if y.var() > 0 else 0.0
+    current, last_day = float(h["추정1RM"].max()), h["날짜"].max()
+    out = {"slope": float(slope), "r2": r2, "weeks": weeks, "current": current, "from": last_day,
+           "target": float(target), "reached": current >= target, "eta": None}
+    if not out["reached"] and slope > 0.05:  # 거의 안 오르면 예측하지 않는다
+        out["eta"] = last_day + timedelta(days=round((target - current) / slope * 7))
+    return out
+
+
+def check_lift(hist: pd.DataFrame, weight: float, reps: int) -> str | None:
+    """입력값이 지금까지 기록과 비교해 지나치게 크면 확인 문구를 돌려준다 (오타 방지)"""
+    if hist.empty:
+        return f"처음 기록하는 운동인데 **{weight:g}kg**예요. 단위(kg)와 숫자를 확인해 주세요." if weight > 250 else None
+    if is_bodyweight(hist) and weight == 0:
+        best = int(hist["횟수"].max())
+        if reps > best * 1.5 and reps - best >= 5:
+            return f"지금까지 최고 **{best}회**인데 **{reps}회**를 입력했어요. 숫자가 맞는지 확인해 주세요."
+        return None
+    best = float(hist["무게(kg)"].max())
+    if best > 0 and weight > best * 1.15 and weight - best >= 5:
+        return (f"지금까지 최고 무게 **{best:g}kg**보다 **{(weight / best - 1) * 100:.0f}%** 무거운 "
+                f"**{weight:g}kg**를 입력했어요. 오타가 아닌지 확인해 주세요.")
+    return None
+
+
+def check_run(run: pd.DataFrame, km: float, seconds: float) -> str | None:
+    """러닝 페이스가 사람이 내기 어려운 값이거나 최고 기록보다 지나치게 빠르면 확인 문구"""
+    if not km or not seconds:
+        return None
+    pace = seconds / km
+    if pace < 150:
+        return f"페이스 **{fmt_pace(pace)}/km**는 세계 기록보다 빨라요. 시간(분·초)을 확인해 주세요."
+    if pace > 15 * 60:
+        return f"페이스 **{fmt_pace(pace)}/km**는 걷기보다 느려요. 거리와 시간을 확인해 주세요."
+    d = run.dropna(subset=["페이스초"]) if not run.empty else run
+    d = d[d["구간"] == dist_group(km)] if not d.empty else d
+    if not d.empty:
+        best = float(d["페이스초"].min())
+        if pace < best * 0.92:
+            return (f"{dist_group(km)} 최고 페이스 **{fmt_pace(best)}**보다 **{best - pace:.0f}초** 빨라요. "
+                    f"한 번에 이만큼 빨라지기는 어려우니 시간을 다시 확인해 주세요.")
+    return None
+
+
 def load_settings() -> dict:
     return {**DEFAULT_SETTINGS, **storage.read_settings()}
 
